@@ -1,0 +1,1844 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Automation Engine</title>
+<style>
+  /* Dark by default, no toggle - a small home-energy dashboard someone
+     checks at night as often as during the day. Colors picked to keep
+     the same green/orange/blue semantic meaning (savings/cost/neutral)
+     just recontrasted for a dark background, not a full redesign. */
+  :root {
+    --bg: #14161b;
+    --card: #1c1f26;
+    --border: #2c2f38;
+    --text: #e7e9ee;
+    --muted: #9aa1ab;
+    --green: #3ecb7e;
+    --green-bg: #163625;
+    --orange: #e0973f;
+    --orange-bg: #3a2b13;
+    --blue: #5b8def;
+    --blue-bg: #182543;
+    --gray: #9aa1ab;
+    --gray-bg: #262a33;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 24px 16px 60px;
+  }
+  .wrap { max-width: 900px; margin: 0 auto; }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 20px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  h1 { font-size: 20px; margin: 0; font-weight: 600; }
+  .header-right { display: flex; align-items: center; gap: 8px; }
+  #refresh-button {
+    font-family: inherit;
+    font-size: 16px;
+    line-height: 1;
+    padding: 5px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--muted);
+    cursor: pointer;
+    display: inline-flex;
+  }
+  #refresh-button:hover { background: var(--gray-bg); color: var(--text); }
+  #refresh-button.spinning { animation: spin 0.8s linear infinite; }
+  @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  .battery-seg-pulse { animation: battery-pulse 1.4s ease-in-out infinite; }
+  @keyframes battery-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  .time-travel {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--muted);
+    flex-wrap: wrap;
+  }
+  .time-travel input[type="datetime-local"] {
+    font-family: inherit;
+    font-size: 13px;
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    background: var(--card);
+  }
+  .time-travel button {
+    font-family: inherit;
+    font-size: 13px;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .time-travel button:hover { background: var(--gray-bg); }
+  .time-travel button.primary { background: var(--blue); color: #fff; border-color: var(--blue); }
+  .time-travel button.primary:hover { opacity: 0.9; background: var(--blue); }
+  .time-travel input:disabled,
+  .time-travel button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  /* Shown on the Go button only while its own request is in flight - reuses
+     the same rotating-ring look as the header refresh icon so "something is
+     loading" reads consistently across the page, not a second unrelated
+     spinner style. */
+  .btn-spinner {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    margin-right: 6px;
+    border: 2px solid rgba(255, 255, 255, 0.4);
+    border-top-color: #fff;
+    border-radius: 50%;
+    vertical-align: -1px;
+    animation: spin 0.8s linear infinite;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px 24px;
+    margin-bottom: 16px;
+  }
+  .dashboard-grid {
+    display: grid;
+    grid-template-columns: minmax(140px, 1fr) 2.2fr;
+    grid-template-rows: repeat(3, auto);
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  .dashboard-grid .battery-card { grid-column: 1; grid-row: 1 / span 3; }
+  .dashboard-grid .wan-status-card { grid-column: 2; grid-row: 1 / span 3; }
+  .dashboard-grid .reasoning-card { grid-column: 2; grid-row: 1; }
+  .dashboard-grid .savings-card { grid-column: 2; grid-row: 2; }
+  .dashboard-grid .bill-card { grid-column: 2; grid-row: 3; }
+  @media (max-width: 600px) {
+    .dashboard-grid { grid-template-columns: 1fr; }
+    .dashboard-grid .battery-card,
+    .dashboard-grid .wan-status-card,
+    .dashboard-grid .reasoning-card,
+    .dashboard-grid .savings-card,
+    .dashboard-grid .bill-card { grid-column: 1; grid-row: auto; }
+  }
+  .battery-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+  }
+  .wan-status-card .wan-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .wan-card {
+    background: var(--gray-bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    min-height: 90px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    color: var(--muted);
+    font-weight: 600;
+    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+  }
+  .wan-name {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    margin-bottom: 4px;
+  }
+  .wan-state {
+    font-size: 22px;
+    font-weight: 700;
+  }
+  .wan-card.wan-up {
+    background: var(--green-bg);
+    border-color: var(--green);
+    color: var(--green);
+  }
+  .wan-card.wan-down {
+    background: #3a1e1e;
+    border-color: #e05252;
+    color: #f28b8b;
+    animation: wan-pulse 1.2s ease-in-out infinite;
+  }
+  .wan-card.wan-unknown {
+    background: var(--gray-bg);
+    border-color: var(--border);
+    color: var(--muted);
+  }
+  @keyframes wan-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+  .summary-hidden { display: none; }
+  /* The gradient itself (backgroundImage) is set in JS per render, from
+     whichever direction the battery is actually going right now - red-to-
+     yellow while discharging (echoing the gauge's own discharge pulse),
+     white-to-green while charging. The %-sign stays plain and muted (see
+     the rule right below) - only the number itself gets the gradient. */
+  .soc-big {
+    font-size: 44px;
+    font-weight: 700;
+    line-height: 1;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .soc-big small {
+    font-size: 20px;
+    font-weight: 500;
+    background: none;
+    -webkit-background-clip: initial;
+    background-clip: initial;
+    color: var(--muted);
+    -webkit-text-fill-color: var(--muted);
+  }
+  /* The card's own title, not a caption under the icon - "Charging"/
+     "Discharging" is the single most important fact this card conveys, so
+     it reads first, centered and larger, like any other card's heading.
+     Plain text only here (no icon, no wattage) - the battery icon and SOC
+     number below stay the visual centerpiece; the icon+wattage detail
+     lives in .charge-watts underneath them instead. */
+  .charge-indicator {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .charge-watts {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  /* Shared top padding for both tab panels (used to live only on
+     .reasoning, which left it taller-positioned than .param-grid and made
+     the two tabs mismatch even before .reasoning's own min-height below). */
+  .card-tab-panel {
+    padding-top: 14px;
+  }
+  /* min-height reserves the Parameters tab's own 3-row grid height (~113px
+     with its current font sizes), so switching tabs doesn't visibly resize
+     the whole card - short reasoning text just leaves blank space below
+     it instead of shrinking the card down and back up. */
+  .reasoning {
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.3;
+    min-height: 113px;
+  }
+  /* Reasoning card's own tab switcher - Reasoning (default) vs Parameters,
+     not two separate cards, since they're both "the same recommendation,
+     viewed differently" rather than unrelated data. */
+  .card-tabs {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .card-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 6px 4px;
+    margin-right: 14px;
+    border: none;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+  }
+  .card-tab:hover { color: var(--text); }
+  .card-tab.active { color: var(--text); border-bottom-color: var(--blue); }
+  /* The reasoning tab's own status title - not a plain nav item like
+     Parameters, it summarizes the current command, so it stays a
+     permanently-colored card-style tag (like the badge this replaced,
+     just squared off to read as a title rather than a pill) regardless
+     of which tab is currently active, rather than relying on the same
+     plain underline treatment. */
+  .card-tab.status {
+    border-radius: 8px 8px 0 0;
+    padding: 5px 14px;
+    border-bottom: none;
+    margin-bottom: 0;
+  }
+  .card-tab.status.saving { background: var(--green-bg); color: var(--green); }
+  .card-tab.status.grid { background: var(--orange-bg); color: var(--orange); }
+  .param-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px 20px;
+  }
+  .param-item .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+  .param-item .value { font-size: 14px; font-weight: 600; margin-top: 1px; }
+  @media (max-width: 420px) { .param-grid { grid-template-columns: 1fr; } }
+  h2 {
+    font-size: 14px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    margin: 0 0 14px 0;
+    font-weight: 600;
+  }
+  /* The exact resolved from/to window, stamped on each of the three cards
+     the filter card above controls - normal case/weight so it doesn't
+     read as part of the heading itself, just an annotation on it. Empty
+     (no live window yet, or viewing the unfiltered default) collapses to
+     nothing rather than showing an empty pair of parens. */
+  .range-label {
+    text-transform: none;
+    letter-spacing: normal;
+    font-weight: 400;
+    font-size: 12px;
+    color: var(--muted);
+    opacity: 0.75;
+  }
+  .h2-with-action {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .view-btn {
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: normal;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--text);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .view-btn:hover { background: var(--gray-bg); }
+  .view-btn.icon-only {
+    padding: 5px 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 100;
+  }
+  /* [hidden] alone isn't enough here - the display:flex above has the same
+     specificity as the browser's own [hidden] { display: none } rule, and
+     an author stylesheet wins that tie regardless of order, so the modal
+     showed up open by default until this explicitly wins it back. */
+  .modal-overlay[hidden] { display: none; }
+  .modal {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    width: 100%;
+    max-width: 480px;
+    max-height: 80vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  /* Chart fullscreen dialog only - a table dialog stays comfortably
+     narrow, but a zoomed chart should use most of the viewport. */
+  .modal.modal-lg {
+    max-width: 98vw;
+    max-height: 97vh;
+    /* height (not just max-height) - a flex child (modal-body.chart-body)
+       can only grow to fill "remaining space" if this box actually has a
+       real height to measure that against, not just a shrink-to-fit cap. */
+    height: 97vh;
+  }
+  /* The fullscreen chart dialog specifically - modal-body becomes a
+     column (chart + legend below it) instead of the plain block layout
+     the table dialogs use, and the chart container gets whatever vertical
+     space is left after the legend so it never has to scroll regardless
+     of viewport shape. object-fit:contain (not width:100%/height:auto
+     like the compact card uses) is what actually guarantees that - it
+     scales the SVG down to fit both dimensions of its box, never just one. */
+  .modal-body.chart-body {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1;
+  }
+  .modal-body.chart-body #chart-combined-fullscreen {
+    flex: 1;
+    min-height: 0;
+  }
+  .modal-body.chart-body #chart-combined-fullscreen svg {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: contain;
+  }
+  .modal-body.chart-body .chart-legend {
+    flex-shrink: 0;
+    justify-content: center;
+  }
+  .modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .modal-header h3 { margin: 0; font-size: 15px; font-weight: 600; }
+  .modal-close {
+    font-family: inherit;
+    font-size: 20px;
+    line-height: 1;
+    background: none;
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 2px 6px;
+  }
+  .modal-close:hover { color: var(--text); }
+  .modal-body {
+    padding: 16px 20px;
+    overflow-y: auto;
+  }
+  .modal-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  .modal-table th, .modal-table td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .modal-table th { color: var(--muted); font-weight: 600; }
+  .modal-table td.no-data { color: var(--muted); text-align: center; }
+  .modal-loading, .modal-error { color: var(--muted); font-size: 13px; }
+  /* Slim single-row bar, not a full card with a title - it's a control
+     strip for the three cards below, not content of its own. */
+  .section-divider {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 24px 0;
+  }
+  .filter-card {
+    padding: 12px 24px;
+  }
+  .filter-card .time-travel {
+    margin-bottom: 0;
+  }
+  .econ-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+    text-align: center;
+  }
+  /* Savings/Bill cards only have 2 items each now ("Today" moved to the
+     range-totals card at the bottom) - 3 equal columns would leave one
+     empty. The Outages row stays plain .econ-row (3 real items). */
+  .econ-row.pair { grid-template-columns: repeat(2, 1fr); }
+  .econ-item .label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+  .econ-item .value { font-size: 24px; font-weight: 700; margin-top: 4px; }
+  .econ-item .value.savings { color: var(--green); }
+  .econ-item .value.bill { color: var(--orange); }
+  .empty-note {
+    color: var(--muted);
+    font-size: 14px;
+    padding: 20px 0;
+    text-align: center;
+  }
+  .chart-legend {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    font-size: 12.5px;
+    color: var(--muted);
+    margin-top: 12px;
+    flex-wrap: wrap;
+  }
+  .chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .chart-legend .hint { margin-left: auto; }
+  .swatch { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
+  .dot-swatch { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .area-swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  #error-banner {
+    display: none;
+    background: #3a1e1e;
+    color: #f28b8b;
+    border: 1px solid #5c2a2a;
+    border-radius: 10px;
+    padding: 12px 16px;
+    font-size: 14px;
+    margin-bottom: 16px;
+  }
+  footer {
+    text-align: center;
+    color: var(--muted);
+    font-size: 12px;
+    margin-top: 30px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Automation Engine</h1>
+    <div class="header-right">
+      <button type="button" id="refresh-button" title="Refresh now" aria-label="Refresh now">&#8635;</button>
+    </div>
+  </header>
+
+  <div id="error-banner"></div>
+
+  <!-- SOC + decision + economics - always live, never affected by the
+       chart's own date filter below. -->
+  <div class="dashboard-grid">
+    <div class="card battery-card">
+      <div id="battery-icon"></div>
+      <div class="soc-big" id="soc-big">--<small>%</small></div>
+      <div class="charge-indicator" id="charge-indicator"></div>
+      <div class="charge-watts" id="charge-watts"></div>
+    </div>
+    <div class="card wan-status-card">
+      <h2>WAN Status</h2>
+      <div class="wan-grid">
+        <div class="wan-card wan-unknown" id="wan-card-tigo">
+          <div class="wan-name">Tigo</div>
+          <div class="wan-state" id="wan-state-tigo">--</div>
+        </div>
+        <div class="wan-card wan-unknown" id="wan-card-claro">
+          <div class="wan-name">Claro</div>
+          <div class="wan-state" id="wan-state-claro">--</div>
+        </div>
+        <div class="wan-card wan-unknown" id="wan-card-clarolte">
+          <div class="wan-name">ClaroLTE</div>
+          <div class="wan-state" id="wan-state-clarolte">--</div>
+        </div>
+        <div class="wan-card wan-unknown" id="wan-card-tigolte">
+          <div class="wan-name">TigoLTE</div>
+          <div class="wan-state" id="wan-state-tigolte">--</div>
+        </div>
+      </div>
+    </div>
+    <div class="card reasoning-card summary-hidden">
+      <div class="card-tabs">
+        <button type="button" class="card-tab active" id="reasoning-tab-btn" data-tab="reasoning">--</button>
+        <button type="button" class="card-tab" id="parameters-tab-btn" data-tab="parameters">Parameters</button>
+      </div>
+      <div class="card-tab-panel" id="reasoning-tab-panel">
+        <div class="reasoning" id="reasoning">Waiting for data...</div>
+      </div>
+      <div class="card-tab-panel" id="parameters-tab-panel" hidden>
+        <div class="param-grid" id="battery-details"></div>
+      </div>
+    </div>
+    <div class="card savings-card summary-hidden">
+      <h2>Savings</h2>
+      <div class="econ-row pair" id="savings-row"></div>
+    </div>
+    <div class="card bill-card summary-hidden">
+      <h2>Grid consumed</h2>
+      <div class="econ-row pair" id="bill-row"></div>
+    </div>
+  </div>
+
+  <!-- Marks the boundary between the always-live cards above and the
+       filter card + its three ranged cards below. -->
+  <hr class="section-divider summary-hidden">
+
+  <!-- One filter, three cards below it - pulled out of the chart card so
+       it reads as controlling all three, not just the chart. Each of
+       those three stamps the exact resolved window in its own title
+       (rangeLabel in render()) so none of them are mistaken for the
+       always-live cards above. -->
+  <div class="card filter-card summary-hidden">
+    <div class="time-travel">
+      <label for="from-input">From</label>
+      <input type="datetime-local" id="from-input">
+      <label for="to-input">To</label>
+      <input type="datetime-local" id="to-input">
+      <button type="button" id="go-button" class="primary">Go</button>
+      <button type="button" id="now-button">Now</button>
+      <button type="button" id="this-week-button">This week</button>
+      <button type="button" id="this-month-button">This month</button>
+    </div>
+  </div>
+
+  <div class="card summary-hidden">
+    <h2 class="h2-with-action">
+      <span>Battery level, solar &amp; load <span class="range-label" id="chart-range-label"></span></span>
+      <button type="button" class="view-btn icon-only" id="chart-fullscreen-btn" aria-label="Expand chart to fullscreen">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 9V4h5"/>
+          <path d="M15 4h5v5"/>
+          <path d="M20 15v5h-5"/>
+          <path d="M9 20H4v-5"/>
+        </svg>
+      </button>
+    </h2>
+    <div id="chart-combined"></div>
+    <div class="chart-legend" id="chart-legend">
+      <span><span class="swatch" style="background:#5b8def"></span>Battery level (%)</span>
+      <span><span class="swatch" style="background:#e0973f"></span>Solar (W)</span>
+      <span><span class="swatch" style="background:#9b8afb"></span>Load (W)</span>
+      <span><span class="dot-swatch" style="background:#e0973f"></span>Switched to grid</span>
+      <span><span class="dot-swatch" style="background:#3ecb7e"></span>Switched to battery/solar</span>
+      <span><span class="area-swatch" style="background:rgba(224,151,63,0.35)"></span>On grid</span>
+      <span><span class="area-swatch" style="background:rgba(62,203,126,0.3)"></span>Saving</span>
+      <span><span class="swatch" style="background:#e05252"></span>Outage</span>
+      <span class="hint">solid = real &middot; dashed = forecast</span>
+    </div>
+  </div>
+
+  <!-- Outage stats - hidden on summary view, but kept in DOM for JS reuse. -->
+  <div class="card summary-hidden">
+    <h2 class="h2-with-action">
+      <span>Outage Monitor <span class="range-label" id="outage-range-label"></span></span>
+      <button type="button" class="view-btn icon-only" id="outage-view-btn" aria-label="View outage events">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 9V4h5"/>
+          <path d="M15 4h5v5"/>
+          <path d="M20 15v5h-5"/>
+          <path d="M9 20H4v-5"/>
+        </svg>
+      </button>
+    </h2>
+    <div class="econ-row" id="outage-row"></div>
+  </div>
+
+  <!-- Plain real-only bill/savings card - hidden on summary view. -->
+  <div class="card summary-hidden">
+    <h2 class="h2-with-action">
+      <span>Bill &amp; Savings <span class="range-label" id="range-econ-range-label"></span></span>
+      <button type="button" class="view-btn icon-only" id="bill-view-btn" aria-label="View daily breakdown">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 9V4h5"/>
+          <path d="M15 4h5v5"/>
+          <path d="M20 15v5h-5"/>
+          <path d="M9 20H4v-5"/>
+        </svg>
+      </button>
+    </h2>
+    <div class="econ-row pair" id="range-econ-row"></div>
+  </div>
+
+</div>
+
+<!-- Shared dialog for both "View" buttons above - a table is a table,
+     one modal shell reused for whichever one triggered it, rather than
+     two near-identical dialogs. -->
+<div class="modal-overlay" id="modal-overlay" hidden>
+  <div class="modal" id="modal">
+    <div class="modal-header">
+      <h3 id="modal-title"></h3>
+      <button type="button" class="modal-close" id="modal-close-btn" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body" id="modal-body"></div>
+  </div>
+</div>
+
+<script>
+// Default until the first /estimate response tells us the real value
+// (AUTOMATION_DASHBOARD_REFRESH_SECONDS) - kept in sync via render()
+// below and used to schedule each next poll (see scheduleNextRefresh),
+// so a changed env var takes effect on this page without a reload.
+let REFRESH_MS = 5 * 60 * 1000;
+let refreshTimer = null;
+
+// Lightweight live ticker, independent of the above - polls /latest (the
+// cheapest possible read, see app.py's get_latest) on a much shorter,
+// fixed cadence just to keep SOC and the charge/discharge wattage
+// feeling live between full refresh() cycles. Never touches the chart,
+// economics, reasoning, or anything else - those still only ever update
+// on refresh()'s own cadence, since /latest carries nothing else.
+const LIVE_POLL_MS = 5000;
+let lastLivePlan = null;
+// The outage events dialog reads straight from whatever chartHistory the
+// last render() already fetched - no dedicated endpoint/fetch of its own,
+// since compute_outage_stats's "events" list is already free (see its own
+// docstring) and already sitting in this same response.
+let lastChartHistory = null;
+// Same idea, for the chart's own fullscreen "View" dialog - the exact
+// arguments the last buildCombinedChart() call used, so expanding to
+// fullscreen just re-renders into a bigger container with the same data
+// instead of a second fetch.
+let lastChartRenderArgs = null;
+
+// Display-only offset, in hours, from plan.utc_offset_hours (see
+// AUTOMATION_UTC_OFFSET_HOURS in app.py) - can be positive or negative
+// depending on the site. Every timestamp this service stores/computes
+// stays UTC regardless; this only affects how it's *shown* here.
+let UTC_OFFSET_HOURS = 0;
+
+function toLocal(iso) {
+  // Shifts the UTC instant by UTC_OFFSET_HOURS, then read back with the
+  // getUTC* accessors below - this renders the *site's* local time
+  // correctly regardless of what timezone the viewing browser itself is
+  // in, rather than (incorrectly) trusting the browser's own timezone.
+  return new Date(new Date(iso).getTime() + UTC_OFFSET_HOURS * 3600 * 1000);
+}
+
+function fmtTime(iso) {
+  const d = toLocal(iso);
+  let h = d.getUTCHours();
+  const m = d.getUTCMinutes();
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  h = h % 12; if (h === 0) h = 12;
+  return h + ':' + String(m).padStart(2, '0') + ' ' + ampm;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function fmtDateTime(iso) {
+  if (!iso) return '--';
+  const d = toLocal(iso);
+  return MONTHS[d.getUTCMonth()] + ' ' + d.getUTCDate() + ', ' + fmtTime(iso);
+}
+
+// "Next sunrise"/"Next sunset" read as a plain calendar moment alone -
+// pairing it with how far off that actually is (in hours, from right now)
+// answers the question a person actually has ("is that soon?") without
+// making them do the subtraction themselves.
+function hoursFromNow(iso) {
+  if (!iso) return null;
+  const t = new Date(iso).getTime();
+  if (isNaN(t)) return null;
+  return (t - Date.now()) / 3600000;
+}
+
+function fmtDateTimeWithOffset(iso) {
+  const hours = hoursFromNow(iso);
+  return fmtDateTime(iso) + (hours != null ? ` ~(${hours.toFixed(1)}h)` : '');
+}
+
+// `from`/`to` time-travel: both null means "live now" (no query params
+// sent, so /estimate and /history take their fast, no-lookup default
+// path). Once set, every refresh re-requests both endpoints anchored to
+// this window instead - see refresh() below. Changed only via the
+// explicit Go button or a preset (not on every keystroke/date-picker
+// click), since a datetime-local input's own change event doesn't fire
+// reliably until both date and time are complete.
+//
+// Restored from the URL's own ?from=&to= on load (raw UTC ISO, same
+// format /estimate itself takes) so a bookmarked or shared link shows the
+// same view instead of silently resetting to live - and kept in sync
+// afterward (updateUrlParams) so navigating away and back, or copying the
+// address bar, preserves whatever's currently shown.
+const _initialUrlParams = new URLSearchParams(window.location.search);
+let currentFromIso = _initialUrlParams.get('from') || null;
+let currentToIso = _initialUrlParams.get('to') || null;
+
+// The from-input/to-input *display* values can't be derived from
+// currentFromIso/currentToIso until UTC_OFFSET_HOURS has its real value
+// (from the first /estimate response) - doing it before that would render
+// with the wrong offset and then never get corrected, since inputs are
+// deliberately not re-synced once set. render() does this exactly once.
+let restoredInputsFromUrl = false;
+
+function updateUrlParams() {
+  const params = new URLSearchParams();
+  if (currentFromIso) params.set('from', currentFromIso);
+  if (currentToIso) params.set('to', currentToIso);
+  const qs = params.toString();
+  window.history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : ''));
+}
+
+// <input type="datetime-local"> has no timezone concept of its own - the
+// browser just gives/takes "YYYY-MM-DDTHH:MM" with no offset attached. We
+// treat that value as the *site's* local time (per UTC_OFFSET_HOURS, not
+// the viewing browser's own timezone, consistent with every other date on
+// this page), and convert explicitly rather than relying on the Date
+// constructor's own (browser-timezone-dependent) parsing.
+function localInputToUtcIso(inputValue) {
+  const [datePart, timePart] = inputValue.split('T');
+  const [y, mo, da] = datePart.split('-').map(Number);
+  const [h, mi] = (timePart || '00:00').split(':').map(Number);
+  const asIfUtcMs = Date.UTC(y, mo - 1, da, h, mi, 0);
+  return new Date(asIfUtcMs - UTC_OFFSET_HOURS * 3600 * 1000).toISOString();
+}
+
+function utcIsoToLocalInputValue(iso) {
+  const d = toLocal(iso);
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
+
+function toPts(series, timeKey, valueKey) {
+  return (series || [])
+    .map(e => ({ t: new Date(e[timeKey]).getTime(), v: e[valueKey] }))
+    .filter(p => !isNaN(p.t));
+}
+
+// Same charge_state set the reactive state machine (and predictive_model.py)
+// use to confirm daylight on the panel - mirrored here so the dashboard can
+// derive "Solar/Battery/On Grid" client-side from raw telemetry without a
+// dedicated endpoint.
+const CHARGE_STATE_SUN = [3, 4, 5, 6, 7, 247, 252];
+
+const COMMAND_LABELS = { AUTO: 'Saving', GRID: 'On-grid' };
+
+// active_input 0 or 1 means the Multi sees real AC input (grid connected) -
+// same convention state_machine_with_overrides.js itself uses
+// (gridActuallyConnected). Otherwise it's inverting off the battery bank,
+// either charging from the panel (a CHARGE_STATE_SUN state) or just
+// discharging to load with no sun.
+function modeFromTelemetry(chargeState, activeInput) {
+  if (activeInput === 0 || activeInput === 1) return 'grid';
+  return CHARGE_STATE_SUN.includes(chargeState) ? 'solar' : 'battery';
+}
+
+// Same convention modeFromTelemetry/state_machine_with_overrides.js use for
+// "the Multi actually sees real AC input right now" - shared here so the
+// transition markers and the background bands below can't disagree with
+// each other about what counts as grid vs. inverter.
+function isGridActive(activeInput) {
+  return activeInput === 0 || activeInput === 1;
+}
+
+// Real grid<->inverter transitions, derived straight from telemetry's own
+// active_input field - the same signal modeFromTelemetry already uses for
+// the live badge, no new sensor needed. A transition is wherever that
+// classification actually changed between two consecutive points in the
+// *real* series (never the forecast side - this marks what genuinely
+// happened, not a predicted future switch). Bucketed at whatever
+// resolution /history used for this range, so a flip-and-back within a
+// single bucket could be missed - a reasonable trade for a chart marker,
+// not a precise event log.
+function detectRealTransitions(realSeries) {
+  const sorted = (realSeries || [])
+    .filter(e => e.active_input != null && e.soc != null && e.time)
+    .map(e => ({ t: new Date(e.time).getTime(), soc: e.soc, isGrid: isGridActive(e.active_input) }))
+    .filter(p => !isNaN(p.t))
+    .sort((a, b) => a.t - b.t);
+
+  const transitions = [];
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i].isGrid !== sorted[i - 1].isGrid) {
+      transitions.push({ t: sorted[i].t, soc: sorted[i].soc, toGrid: sorted[i].isGrid });
+    }
+  }
+  return transitions;
+}
+
+// Real telemetry doesn't necessarily reach exactly the moment being viewed
+// (`from`, or live now) - this finds the most recent real reading at or
+// before it, which is what "the state as of that moment" actually means
+// (the closest *future* real point would be a preview of something that
+// hadn't happened yet from that vantage point).
+function findRealityAtOrBefore(series, targetMs) {
+  let best = null, bestT = -Infinity;
+  for (const e of (series || [])) {
+    const t = new Date(e.time).getTime();
+    if (isNaN(t) || t > targetMs) continue;
+    if (t > bestT) { best = e; bestT = t; }
+  }
+  return best;
+}
+
+// Reads the already-computed forecast for "what will SOC be at this
+// moment" straight out of hourly_projection - the exact same array
+// decide() itself derives projected_soc_at_next_sunrise from (see
+// predictive_model.py), just a lookup for an arbitrary target time (here,
+// next_sunset_utc) rather than reimplementing any of that math client-side.
+// Matches decide()'s own convention: the first hourly entry whose hour has
+// actually ended by the target moment. Falls back to the last entry if the
+// target is beyond the projection's own reach.
+function findProjectedSocAtTime(hourlyProjection, targetIso) {
+  if (!targetIso || !hourlyProjection || !hourlyProjection.length) return null;
+  const targetMs = new Date(targetIso).getTime();
+  if (isNaN(targetMs)) return null;
+  for (const entry of hourlyProjection) {
+    const hourStartMs = new Date(entry.hour_start).getTime();
+    if (!isNaN(hourStartMs) && hourStartMs + 3600000 >= targetMs) return entry.projected_soc;
+  }
+  const last = hourlyProjection[hourlyProjection.length - 1];
+  return last ? last.projected_soc : null;
+}
+
+const SUN_ICON = '<svg viewBox="0 0 24 24" width="16" height="16"><circle cx="12" cy="12" r="5" fill="#3ecb7e"/><g stroke="#3ecb7e" stroke-width="2"><line x1="12" y1="1" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="23"/><line x1="1" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="23" y2="12"/><line x1="4.2" y1="4.2" x2="6.3" y2="6.3"/><line x1="17.7" y1="17.7" x2="19.8" y2="19.8"/><line x1="4.2" y1="19.8" x2="6.3" y2="17.7"/><line x1="17.7" y1="6.3" x2="19.8" y2="4.2"/></g></svg>';
+
+// Charging/discharging - a sun for charging (whether from solar directly or
+// the independent MPPT topping up the battery while on grid, see
+// modeFromTelemetry's own hardware note above) and a lightning bolt for
+// discharging (the battery itself supplying load) - deliberately not tied
+// to the Solar/Battery/Grid `mode` above, since that describes the
+// MultiPlus's own AC-input state, not which way current is actually
+// flowing through the battery.
+const DISCHARGE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16"><polygon points="13,2 4,14 11,14 9,22 20,10 12,10" fill="#5b8def"/></svg>';
+const CHARGE_DIRECTION_ICONS = { charging: SUN_ICON, discharging: DISCHARGE_ICON };
+const CHARGE_DIRECTION_LABELS = { charging: 'Charging', discharging: 'Discharging' };
+
+// 10-segment battery gauge (one segment = 10%, so the fill level reads
+// directly off the segment count) filled bottom-up (charge pools at the
+// bottom, drains from the top down - i < filled fills the low segments
+// first, matching how a real battery indicator works, not "empties from
+// the bottom").
+//
+// Color coding is about SOC health, not the Solar/Battery/Grid mode:
+// steady blue whenever grid is covering load and the battery isn't
+// charging (nothing to watch - the battery's just resting); otherwise a
+// red/yellow/green tier by how much real margin is left (red at or below
+// the hard floor, yellow up to the buffer, green above it - the same
+// thresholds decide() itself reasons with, not arbitrary UI cutoffs), so
+// the tier boundaries always match whatever this deployment's own
+// thresholds actually are. The pulsing segment shows something is actively
+// happening - green while charging (distinct from the tier-green above it,
+// which means "healthy level" rather than "charging right now"), red while
+// discharging (matching the charge-indicator label's own discharging
+// color) - laid over whatever tier color that segment already has, not
+// replacing the tier coloring on the segments below it. Discharging pulses
+// the topmost *filled* segment (the one actually draining right now);
+// charging pulses the next *empty* segment instead (the one about to
+// fill), since charging is about to add there, not drain from what's
+// already filled.
+const TIER_RED = '#e05252';
+const TIER_YELLOW = '#e0973f';
+const TIER_GREEN = '#3ecb7e';
+const IDLE_BLUE = '#5b8def';
+const CHARGE_DIRECTION_COLORS = { charging: TIER_YELLOW, discharging: TIER_RED };
+
+function batteryTierColor(soc, redThreshold, yellowThreshold) {
+  if (soc == null) return '#9aa1ab';
+  if (soc <= redThreshold) return TIER_RED;
+  if (soc <= yellowThreshold) return TIER_YELLOW;
+  return TIER_GREEN;
+}
+
+function buildBatteryIcon(soc, mode, chargeDirection, redThreshold, yellowThreshold) {
+  const segments = 10;
+  const filled = soc == null ? 0 : Math.max(0, Math.min(segments, Math.round((soc / 100) * segments)));
+  const idleOnGrid = mode === 'grid' && chargeDirection !== 'charging';
+  const baseColor = idleOnGrid ? IDLE_BLUE : batteryTierColor(soc, redThreshold, yellowThreshold);
+  const pulseColor = chargeDirection === 'charging' ? TIER_GREEN : (chargeDirection === 'discharging' ? TIER_RED : null);
+  // Charging: the next *empty* segment (about to fill) - falls back to the
+  // topmost filled one when already full (segments 0, nothing left to
+  // preview). Discharging: the topmost *filled* segment (actually draining).
+  const activeIndex = (chargeDirection === 'charging' && filled < segments) ? filled : filled - 1;
+
+  const W = 90, H = 170;
+  const bodyX = 15, bodyY = 22, bodyW = 60, bodyH = 138;
+  const nubW = 24, nubH = 10;
+  const pad = 5, gap = 3;
+  const segH = (bodyH - pad * 2 - gap * (segments - 1)) / segments;
+
+  let segRects = '';
+  for (let i = 0; i < segments; i++) {
+    const isFilled = i < filled;
+    const segY = bodyY + bodyH - pad - segH - i * (segH + gap);
+    const isActive = i === activeIndex && pulseColor && !idleOnGrid;
+    const fill = isActive ? pulseColor : (isFilled ? baseColor : '#2c2f38');
+    const pulseClass = isActive ? ' class="battery-seg-pulse"' : '';
+    segRects += `<rect${pulseClass} x="${bodyX + 5}" y="${segY}" width="${bodyW - 10}" height="${segH}" rx="2" fill="${fill}" />`;
+  }
+
+  return `
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%; max-width:100px; height:auto; display:block;">
+      <rect x="${bodyX + (bodyW - nubW) / 2}" y="${bodyY - nubH}" width="${nubW}" height="${nubH}" rx="2" fill="#9aa1ab" />
+      <rect x="${bodyX}" y="${bodyY}" width="${bodyW}" height="${bodyH}" rx="8" fill="none" stroke="#9aa1ab" stroke-width="3" />
+      ${segRects}
+    </svg>
+  `;
+}
+
+// One combined diagram for SOC + solar + load - the three values that
+// actually drive the decision and affect each other, so (per design) they
+// belong on the same chart rather than three separate ones, the same way
+// VRM's own graphs show it. SOC gets its own right-hand axis (%) since
+// it's a different unit than solar/load, which share a left-hand Watts
+// axis. Each series draws real (solid) up to now, continuing as forecast
+// (dashed) for the rest of the window - the forecast segment is bridged
+// from the real segment's last point so there's no visual gap or backward
+// jump right at "now".
+// Full 0-100% battery scale, not a dynamic zoom to whatever SOC happened
+// to range over - "marking every 20% battery percent, marking also 0 and
+// 100%" only means something as a fixed, always-present reference frame,
+// not a window that shifts with the data.
+const SOC_AXIS_MIN = 0;
+const SOC_AXIS_MAX = 100;
+
+// Translucent so the gridlines and all three data series still read
+// clearly on top - these mark *where the time went*, the lines still carry
+// the actual values.
+const GRID_BAND_COLOR = 'rgba(224, 151, 63, 0.14)';
+const SAVING_BAND_COLOR = 'rgba(62, 203, 126, 0.12)';
+
+// One rect per stretch between two consecutive real samples, colored by
+// whichever side of isGridActive that stretch started on - same real
+// active_input history detectRealTransitions reads, just filled as
+// continuous background instead of marked as discrete points. Deliberately
+// stops at the last real sample rather than extending to `maxT`: whatever
+// happens in the forecast portion of the window hasn't happened yet, so
+// there's no real switch history to shade it with.
+function buildGridStateBands(realSeries, minT, maxT, x, yTop, yBottom) {
+  const sorted = (realSeries || [])
+    .filter(e => e.active_input != null && e.time)
+    .map(e => ({ t: new Date(e.time).getTime(), isGrid: isGridActive(e.active_input) }))
+    .filter(p => !isNaN(p.t) && p.t >= minT && p.t <= maxT)
+    .sort((a, b) => a.t - b.t);
+
+  let bands = '';
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const segStart = x(sorted[i].t), segEnd = x(sorted[i + 1].t);
+    if (segEnd <= segStart) continue;
+    const color = sorted[i].isGrid ? GRID_BAND_COLOR : SAVING_BAND_COLOR;
+    bands += `<rect x="${segStart.toFixed(2)}" y="${yTop}" width="${(segEnd - segStart).toFixed(2)}" height="${yBottom - yTop}" fill="${color}" />`;
+  }
+  return bands;
+}
+
+// One horizontal line per genuine AC outage (see compute_outage_stats),
+// drawn as its own annotation strip near the top of the plot rather than
+// riding either data line - an outage isn't a value of SOC/solar/load, so
+// it doesn't belong on either of those curves, just marked at the moment
+// (and, however brief, the duration) it happened. Most real outages are a
+// handful of seconds - clamped to a minimum visible width so a genuine
+// event never disappears into a sub-pixel sliver.
+const MIN_OUTAGE_MARKER_PX = 3;
+
+function buildOutageMarkers(events, minT, maxT, x, y) {
+  let out = '';
+  for (const ev of (events || [])) {
+    const startT = new Date(ev.start).getTime();
+    const endT = new Date(ev.end).getTime();
+    if (isNaN(startT) || isNaN(endT) || endT < minT || startT > maxT) continue;
+    let x1 = x(Math.max(startT, minT));
+    let x2 = x(Math.min(endT, maxT));
+    if (x2 - x1 < MIN_OUTAGE_MARKER_PX) {
+      const mid = (x1 + x2) / 2;
+      x1 = mid - MIN_OUTAGE_MARKER_PX / 2;
+      x2 = mid + MIN_OUTAGE_MARKER_PX / 2;
+    }
+    out += `<line x1="${x1.toFixed(2)}" y1="${y}" x2="${x2.toFixed(2)}" y2="${y}" stroke="${TIER_RED}" stroke-width="4" stroke-linecap="round" />`;
+  }
+  return out;
+}
+
+function buildCombinedChart(containerId, realSeries, forecast, opts) {
+  const container = document.getElementById(containerId);
+
+  const socReal = toPts(realSeries, 'time', 'soc');
+  const solarReal = toPts(realSeries, 'time', 'pv_power_w');
+  const loadReal = toPts(realSeries, 'time', 'load_w');
+  const socFore = toPts(forecast, 'hour_start', 'projected_soc');
+  const solarFore = toPts(forecast, 'hour_start', 'expected_pv_w');
+  const loadFore = toPts(forecast, 'hour_start', 'expected_load_w');
+
+  const allPts = [].concat(socReal, solarReal, loadReal, socFore, solarFore, loadFore);
+  if (allPts.length === 0) {
+    container.innerHTML = '<div class="empty-note">No data available.</div>';
+    return;
+  }
+  const minT = Math.min(...allPts.map(p => p.t));
+  const maxT = Math.max(...allPts.map(p => p.t));
+  const spanHours = (maxT - minT) / 3600000;
+
+  const W = 840, H = 420, padL = 52, padR = 58, padT = 14, padB = 26;
+  const x = t => padL + ((t - minT) / (maxT - minT || 1)) * (W - padL - padR);
+
+  const powerVals = [].concat(solarReal, solarFore, loadReal, loadFore).map(p => p.v).filter(v => v != null);
+  const minP = 0;
+  const maxP = Math.max(powerVals.length ? Math.max(...powerVals) : 100, 10) * 1.15;
+  const yPower = w => padT + (1 - (w - minP) / (maxP - minP)) * (H - padT - padB);
+
+  const minS = SOC_AXIS_MIN, maxS = SOC_AXIS_MAX;
+  const ySoc = s => padT + (1 - (s - minS) / (maxS - minS)) * (H - padT - padB);
+
+  // Real data doesn't always sit as a clean "everything before now" prefix
+  // once `from` can move into the past: it can start partway into the
+  // window (if `from` is near where telemetry collection began), cover
+  // the whole window, or end partway through it (the window's forward
+  // edge reaching genuine future, beyond what's been recorded yet) - or
+  // any combination. Real telemetry is continuous once it starts (no
+  // internal gaps in normal operation), so this only ever needs to
+  // consider one contiguous real segment, with forecast filling in before
+  // it and/or after it, wherever real doesn't reach - not "before now vs
+  // after now" specifically, "wherever real data exists vs doesn't".
+  function seriesPaths(realPts, forePts, yFn) {
+    const rp = realPts.filter(p => p.v != null).sort((a, b) => a.t - b.t);
+    const fp = forePts.filter(p => p.v != null).sort((a, b) => a.t - b.t);
+
+    if (rp.length === 0) {
+      const only = fp.map(p => `${x(p.t)},${yFn(p.v)}`).join(' ');
+      return { prePath: only, realPath: '', postPath: '' };
+    }
+
+    const realMinT = rp[0].t, realMaxT = rp[rp.length - 1].t;
+    const before = fp.filter(p => p.t <= realMinT).concat([rp[0]]);
+    const after = [rp[rp.length - 1]].concat(fp.filter(p => p.t >= realMaxT));
+
+    return {
+      prePath: before.length > 1 ? before.map(p => `${x(p.t)},${yFn(p.v)}`).join(' ') : '',
+      realPath: rp.map(p => `${x(p.t)},${yFn(p.v)}`).join(' '),
+      postPath: after.length > 1 ? after.map(p => `${x(p.t)},${yFn(p.v)}`).join(' ') : '',
+    };
+  }
+
+  function drawLine(paths, color) {
+    const forecastStyle = `stroke="${color}" stroke-width="2" stroke-dasharray="5 4" stroke-linejoin="round" stroke-linecap="round" opacity="0.85"`;
+    let out = '';
+    if (paths.prePath) out += `<polyline points="${paths.prePath}" fill="none" ${forecastStyle} />`;
+    if (paths.postPath) out += `<polyline points="${paths.postPath}" fill="none" ${forecastStyle} />`;
+    if (paths.realPath) out += `<polyline points="${paths.realPath}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />`;
+    return out;
+  }
+
+  // Faint background gridlines every 20% SOC (plus 0/100, already covered
+  // by the loop's own endpoints) and a 0W baseline for the power axis -
+  // fixed reference points to read the chart against, not derived from
+  // whatever this particular window's data happens to contain.
+  let gridLines = '';
+  for (let s = 0; s <= 100; s += 20) {
+    gridLines += `<line x1="${padL}" y1="${ySoc(s)}" x2="${W - padR}" y2="${ySoc(s)}" stroke="#3a3f4a" stroke-width="1" />`;
+  }
+  gridLines += `<line x1="${padL}" y1="${yPower(0)}" x2="${W - padR}" y2="${yPower(0)}" stroke="#3a3f4a" stroke-width="1" />`;
+
+  let refLines = '';
+  if (opts.safeZoneSoc != null) {
+    refLines += `<line x1="${padL}" y1="${ySoc(opts.safeZoneSoc)}" x2="${W - padR}" y2="${ySoc(opts.safeZoneSoc)}" stroke="#3ecb7e" stroke-width="1.5" stroke-dasharray="3 4" opacity="0.7" />`;
+  }
+  if (opts.bufferSoc != null) {
+    refLines += `<line x1="${padL}" y1="${ySoc(opts.bufferSoc)}" x2="${W - padR}" y2="${ySoc(opts.bufferSoc)}" stroke="#e0973f" stroke-width="1.5" stroke-dasharray="3 4" opacity="0.7" />`;
+  }
+
+  const nowT = Date.now();
+  const nowLine = (nowT >= minT && nowT <= maxT)
+    ? `<line x1="${x(nowT)}" y1="${padT}" x2="${x(nowT)}" y2="${H - padB}" stroke="#565c69" stroke-width="1" />`
+    : '';
+
+  // A range spanning more than ~a day and a half needs the date on each
+  // x-axis label too, not just the time - otherwise a multi-day chart
+  // shows the same handful of times repeating with no way to tell which
+  // day is which.
+  const xLabelFmt = spanHours > 36 ? fmtDateTime : (iso => fmtTime(iso));
+
+  let xLabels = '';
+  const labelCount = 7;
+  for (let i = 0; i <= labelCount; i++) {
+    const t = minT + (i / labelCount) * (maxT - minT);
+    xLabels += `<text x="${x(t)}" y="${H - 8}" font-size="11" fill="#9aa1ab" text-anchor="middle">${xLabelFmt(new Date(t).toISOString())}</text>`;
+  }
+
+  let leftLabels = '';
+  let rightLabels = '';
+  for (let s = 0; s <= 4; s++) {
+    const pVal = minP + (s / 4) * (maxP - minP);
+    leftLabels += `<text x="${padL - 8}" y="${yPower(pVal) + 4}" font-size="11" fill="#9aa1ab" text-anchor="end">${Math.round(pVal)} W</text>`;
+    const sVal = minS + (s / 4) * (maxS - minS);
+    rightLabels += `<text x="${W - padR + 8}" y="${ySoc(sVal) + 4}" font-size="11" fill="#9aa1ab" text-anchor="start">${Math.round(sVal)}%</text>`;
+  }
+
+  const solarPaths = seriesPaths(solarReal, solarFore, yPower);
+  const loadPaths = seriesPaths(loadReal, loadFore, yPower);
+  const socPaths = seriesPaths(socReal, socFore, ySoc);
+
+  // Transition markers ride the real SOC curve itself (drawn on top of it,
+  // not a separate row) - time and SOC are what actually drive a real
+  // switch, so putting the marker exactly on that curve, at the moment it
+  // happened, is more honest than a disconnected timeline strip. Orange
+  // for switching onto grid (matches the "Not saving"/GRID color used
+  // everywhere else on this page), green for switching onto the
+  // inverter/battery (matches "Saving"/AUTO) - reusing the same semantic
+  // colors rather than inventing new ones for the same two states.
+  const transitions = detectRealTransitions(realSeries).filter(tr => tr.t >= minT && tr.t <= maxT);
+  let transitionMarkers = '';
+  for (const tr of transitions) {
+    const color = tr.toGrid ? '#e0973f' : '#3ecb7e';
+    transitionMarkers += `<circle cx="${x(tr.t)}" cy="${ySoc(tr.soc)}" r="4.5" fill="${color}" stroke="#14161b" stroke-width="1.5" />`;
+  }
+
+  const gridStateBands = buildGridStateBands(realSeries, minT, maxT, x, padT, H - padB);
+  const outageMarkers = buildOutageMarkers(opts.outageEvents, minT, maxT, x, padT + 6);
+
+  container.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%; height:auto; display:block;">
+      ${gridStateBands}
+      ${gridLines}
+      ${leftLabels}
+      ${rightLabels}
+      ${refLines}
+      ${nowLine}
+      ${drawLine(solarPaths, '#e0973f')}
+      ${drawLine(loadPaths, '#9b8afb')}
+      ${drawLine(socPaths, '#5b8def')}
+      ${transitionMarkers}
+      ${outageMarkers}
+      ${xLabels}
+    </svg>
+  `;
+}
+
+// The chart is the only thing the date filter affects - live SOC/reasoning/
+// economics always come from the unparameterized, fast/cached endpoints,
+// regardless of whatever range the chart itself is showing.
+const DEFAULT_CHART_BACK_HOURS = 2;
+const DEFAULT_CHART_FORWARD_HOURS = 24;
+
+// Local midnight (site-local, per UTC_OFFSET_HOURS) of whatever calendar
+// day `iso` falls on, as a real UTC instant - same "treat as UTC, then
+// shift back by the offset" idiom localInputToUtcIso already uses, just
+// starting from an ISO instant instead of a raw datetime-local value.
+function localDayStart(iso) {
+  const d = toLocal(iso);
+  const asIfUtcMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  return new Date(asIfUtcMs - UTC_OFFSET_HOURS * 3600 * 1000);
+}
+
+// Monday of the site-local week `iso` falls in (ISO 8601 week-start
+// convention) - same treat-as-UTC-then-shift-back idiom as localDayStart.
+function localWeekStart(iso) {
+  const d = toLocal(iso);
+  const daysSinceMonday = (d.getUTCDay() + 6) % 7; // getUTCDay: 0=Sun..6=Sat
+  const asIfUtcMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - daysSinceMonday);
+  return new Date(asIfUtcMs - UTC_OFFSET_HOURS * 3600 * 1000);
+}
+
+// 1st of the site-local month `iso` falls in, optionally offset by whole
+// months (monthOffset=1 -> 1st of *next* month, used as an exclusive end
+// boundary) - Date.UTC rolls month overflow/underflow into the year
+// automatically, so this doesn't need its own December special-case.
+function localMonthStart(iso, monthOffset) {
+  const d = toLocal(iso);
+  const asIfUtcMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + (monthOffset || 0), 1);
+  return new Date(asIfUtcMs - UTC_OFFSET_HOURS * 3600 * 1000);
+}
+
+// No filter set at all -> the chart uses the plain live default window
+// (handled server-side, same as always).
+//
+// Exactly one of from/to set -> shows that whole calendar day, using the
+// same [-2h, +24h] = 26h shape the live default already uses, anchored at
+// that day's local midnight rather than at whatever specific clock time
+// happened to be in the one field that got filled in - picking a single
+// date almost always means "show me that day," not "show me exactly 2h
+// before/22h after this exact time."
+//
+// Both from and to set -> an explicit range, used exactly as given, no
+// widening at all - a 1-hour selection shows exactly that 1 hour, a
+// 20-day selection shows exactly those 20 days. The [-2h, +24h] shape
+// above only exists to turn an ambiguous single date into a sensible
+// default; once the caller has given both ends, there's nothing left to
+// guess, so it's respected as-is (see app.py's /history and /daily_totals,
+// which apply the same rule server-side for the telemetry-fetch lookback
+// margin).
+function effectiveChartRange() {
+  if (!currentFromIso && !currentToIso) return { from: null, to: null };
+  if (!currentFromIso || !currentToIso) {
+    const anchor = localDayStart(currentFromIso || currentToIso);
+    const from = new Date(anchor.getTime() - DEFAULT_CHART_BACK_HOURS * 3600 * 1000);
+    const to = new Date(anchor.getTime() + DEFAULT_CHART_FORWARD_HOURS * 3600 * 1000);
+    return { from: from.toISOString(), to: to.toISOString() };
+  }
+  return { from: currentFromIso, to: currentToIso };
+}
+
+function buildQueryString(from, to) {
+  const params = [];
+  if (from) params.push('from=' + encodeURIComponent(from));
+  if (to) params.push('to=' + encodeURIComponent(to));
+  return params.length ? '?' + params.join('&') : '';
+}
+
+// Self-rescheduling via setTimeout rather than a fixed setInterval - lets
+// REFRESH_MS change (from a live /estimate response, in turn from
+// AUTOMATION_DASHBOARD_REFRESH_SECONDS) take effect on the very next poll
+// without needing a page reload to re-arm a stale interval.
+function scheduleNextRefresh() {
+  if (refreshTimer) clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(refresh, REFRESH_MS);
+}
+
+async function refresh() {
+  const refreshButton = document.getElementById('refresh-button');
+  refreshButton.classList.add('spinning');
+  try {
+    const hasFilter = !!(currentFromIso || currentToIso);
+    const range = effectiveChartRange();
+    const chartQs = buildQueryString(range.from, range.to);
+
+    // /estimate and /history (no params) already carry a live snapshot AND
+    // (via /estimate's own hourly_projection) enough forecast reach for
+    // the default chart view - only issue second, filtered calls when a
+    // custom range is actually set, rather than always paying for two
+    // live computations.
+    const fetches = { estimate: fetch('/estimate'), econ: fetch('/economics'), history: fetch('/history') };
+    if (hasFilter) {
+      fetches.chartEstimate = fetch('/estimate' + chartQs);
+      fetches.chartHistory = fetch('/history' + chartQs);
+    }
+
+    const keys = Object.keys(fetches);
+    const responses = await Promise.all(keys.map(k => fetches[k]));
+    const byKey = {};
+    keys.forEach((k, i) => { byKey[k] = responses[i]; });
+
+    if (!byKey.estimate.ok) throw new Error('/estimate HTTP ' + byKey.estimate.status);
+    const livePlan = await byKey.estimate.json();
+    const liveHistory = byKey.history.ok ? await byKey.history.json() : null;
+    const chartPlan = hasFilter && byKey.chartEstimate.ok ? await byKey.chartEstimate.json() : livePlan;
+    const chartHistory = hasFilter && byKey.chartHistory.ok ? await byKey.chartHistory.json() : liveHistory;
+    const econ = byKey.econ.ok ? await byKey.econ.json() : null;
+
+    document.getElementById('error-banner').style.display = 'none';
+    render(livePlan, chartPlan, liveHistory, chartHistory, econ);
+  } catch (err) {
+    const banner = document.getElementById('error-banner');
+    banner.textContent = 'Could not reach the service: ' + err.message;
+    banner.style.display = 'block';
+  } finally {
+    refreshButton.classList.remove('spinning');
+    scheduleNextRefresh();
+  }
+}
+
+// "C$" (cordoba), not "$" - the bill/savings figures price against the
+// real Nicaragua residential tariff (see tariff.py), so labeling this USD
+// would have been actively wrong here, not just a cosmetic mismatch.
+function fmtMoney(v) {
+  return v == null ? '--' : (v < 0 ? '-C$' + Math.abs(v).toFixed(2) : 'C$' + v.toFixed(2));
+}
+
+function renderEconRow(containerId, items) {
+  document.getElementById(containerId).innerHTML = items.map(([label, value, cls]) =>
+    `<div class="econ-item"><div class="label">${label}</div><div class="value ${cls}">${fmtMoney(value)}</div></div>`
+  ).join('');
+}
+
+// "Today" deliberately dropped from both rows - the range-totals card
+// (renderRangeTotals below) replaces it: unfiltered/single-day naturally
+// shows that day's own real totals, a wider range aggregates across it,
+// one field doing both jobs instead of a fixed "Today" plus a separate
+// range concept. econ.savings_today/bill_today still come back from
+// /economics itself (unused here on purpose) for anyone checking the
+// network inspector, same reasoning as computed_at above.
+function renderEconomics(econ) {
+  if (!econ) return;
+  renderEconRow('savings-row', [
+    ['So far this month', econ.savings_so_far, 'savings'],
+    ['Forecast (end of month)', econ.savings_forecast_month, 'savings'],
+  ]);
+  renderEconRow('bill-row', [
+    ['So far this month', econ.bill_so_far, 'bill'],
+    ['Forecast (end of month)', econ.bill_forecast_month, 'bill'],
+  ]);
+}
+
+function fmtDuration(seconds) {
+  if (seconds == null) return '--';
+  if (seconds < 60) return Math.round(seconds) + 's';
+  if (seconds < 3600) return Math.round(seconds / 60) + 'm ' + Math.round(seconds % 60) + 's';
+  const h = Math.floor(seconds / 3600);
+  const m = Math.round((seconds % 3600) / 60);
+  return h + 'h ' + m + 'm';
+}
+
+// Follows the chart's own filtered range - reads chartHistory.outage_stats,
+// not liveHistory, same as the chart itself. Not fmtMoney-formatted like
+// renderEconRow's values - these are a count and durations, not currency.
+function renderOutageStats(stats) {
+  const s = stats || { count: 0, max_duration_seconds: 0, total_duration_seconds: 0 };
+  const items = [
+    ['Total', String(s.count)],
+    ['Longest', fmtDuration(s.max_duration_seconds)],
+    ['Aggregated', (s.total_duration_seconds / 3600).toFixed(2) + 'h'],
+  ];
+  document.getElementById('outage-row').innerHTML = items.map(([label, value]) =>
+    `<div class="econ-item"><div class="label">${label}</div><div class="value">${value}</div></div>`
+  ).join('');
+}
+
+// Plain real-only totals for the exact same range as the chart/outages
+// above (chartHistory.actual_totals) - no forecasting involved, unlike
+// the Savings/Bill cards' own "So far"/"Forecast" figures. Replaces the
+// old "Today" indicator (see renderEconomics above): unfiltered or a
+// single day naturally aggregates just that day, a wider range covers
+// the whole thing - same fmtMoney/color styling as those cards.
+function renderRangeTotals(totals) {
+  const t = totals || { savings: null, bill: null };
+  renderEconRow('range-econ-row', [
+    ['Total Saved', t.savings, 'savings'],
+    ['Total Billed', t.bill, 'bill'],
+  ]);
+}
+
+// Shared by the full refresh() (using liveHistory's own bucketed reality
+// series) and the lightweight live poller (using /latest's single
+// always-current record directly, see refreshLive below) - one mechanism
+// for SOC/mode/charge-direction/battery-icon/charge-indicator, not two
+// copies that could drift apart. `fallbackPlan` supplies the buffer
+// thresholds and the forecast-based mode guess for the rare case there's
+// no real telemetry at all yet (a fresh install with nothing captured
+// yet) - always the most recent /estimate response either caller has.
+function renderLiveBatteryDisplay(soc, realPoint, fallbackPlan) {
+  let mode = null;
+  if (realPoint && realPoint.charge_state != null) {
+    mode = modeFromTelemetry(realPoint.charge_state, realPoint.active_input);
+  } else {
+    const nextHour = (fallbackPlan.hourly_projection || [])[0];
+    if (nextHour) {
+      mode = fallbackPlan.recommendation === 'GRID' ? 'grid' : (nextHour.expected_pv_w > 0 ? 'solar' : 'battery');
+    }
+  }
+
+  // Charging/discharging direction - real battery_power_w's own sign
+  // whenever real telemetry is available (positive = charging, negative =
+  // discharging, the same convention build_reality_series_in_window
+  // already uses), since that's the direct physical fact regardless of
+  // which AC-input mode the Multiplus happens to be in (the independent
+  // MPPT keeps charging on solar even while on grid - see the hardware
+  // note above modeFromTelemetry). Falls back to the same forecast-based
+  // guess `mode` already uses when there's no real telemetry to read at
+  // all yet, so no wattage is shown in that case, just the direction.
+  const batteryPowerW = realPoint ? realPoint.battery_power_w : null;
+  let chargeDirection = null;
+  if (batteryPowerW != null && batteryPowerW !== 0) {
+    chargeDirection = batteryPowerW > 0 ? 'charging' : 'discharging';
+  } else if (mode != null) {
+    chargeDirection = mode === 'solar' ? 'charging' : 'discharging';
+  }
+
+  // Gradient direction mirrors chargeDirection: charging uses white-to-green,
+  // discharging (or unknown) keeps the original red-to-yellow look.
+  const socEl = document.getElementById('soc-big');
+  socEl.style.backgroundImage = chargeDirection === 'charging'
+    ? `linear-gradient(to top, #ffffff, ${TIER_GREEN})`
+    : `linear-gradient(to top, ${TIER_RED}, ${TIER_YELLOW})`;
+  socEl.innerHTML = (soc != null ? soc.toFixed(1) : '--') + '<small>%</small>';
+
+  // Tier boundaries mirror decide()'s own thresholds exactly (buffer_soc
+  // already includes the dynamic margin on top of the hard floor; the hard
+  // floor itself is reconstructed by subtracting that margin back out,
+  // since decide() doesn't expose it as its own field) rather than
+  // hardcoding a UI-only cutoff that could drift from what the model
+  // actually reasons with. 20/30 defaults only apply before the first real
+  // plan has ever loaded.
+  const redThreshold = (fallbackPlan.buffer_soc != null && fallbackPlan.buffer_margin_soc != null)
+    ? fallbackPlan.buffer_soc - fallbackPlan.buffer_margin_soc : 20;
+  const yellowThreshold = fallbackPlan.buffer_soc != null ? fallbackPlan.buffer_soc : 30;
+
+  document.getElementById('battery-icon').innerHTML =
+    buildBatteryIcon(soc, mode, chargeDirection, redThreshold, yellowThreshold);
+
+  const chargeEl = document.getElementById('charge-indicator');
+  chargeEl.innerHTML = chargeDirection
+    ? `<span style="color:${CHARGE_DIRECTION_COLORS[chargeDirection]}">${CHARGE_DIRECTION_LABELS[chargeDirection]}</span>`
+    : '';
+
+  // Icon and wattage always appear together - before real telemetry has
+  // loaded (batteryPowerW still null), leave this whole line blank rather
+  // than showing the icon alone with nothing next to it.
+  // batteryPowerW's own sign already matches chargeDirection (positive =
+  // charging, negative = discharging - see chargeDirection above), so
+  // rounding it directly (no Math.abs) shows discharging as negative.
+  const chargeWattsEl = document.getElementById('charge-watts');
+  chargeWattsEl.innerHTML = (chargeDirection && batteryPowerW != null)
+    ? CHARGE_DIRECTION_ICONS[chargeDirection] + `<span>${Math.round(batteryPowerW)} W</span>`
+    : '';
+}
+
+// livePlan/liveHistory are always the unparameterized, current-moment
+// data (SOC, reasoning, economics, Details) - never affected by the
+// chart's own date filter. chartPlan/chartHistory are whatever the
+// filter (or its enlarged/padded form) actually resolved to, used by
+// buildCombinedChart and the range-label stamped on each ranged card
+// below - deliberately two different data sources feeding one page, not
+// one shared "plan" object like before.
+function render(livePlan, chartPlan, liveHistory, chartHistory, econ) {
+  if (livePlan.utc_offset_hours != null) UTC_OFFSET_HOURS = livePlan.utc_offset_hours;
+  if (livePlan.dashboard_refresh_seconds != null) REFRESH_MS = livePlan.dashboard_refresh_seconds * 1000;
+
+  // One-time: now that UTC_OFFSET_HOURS has its real value, show whatever
+  // from/to the URL had on load in the inputs - can't have done this
+  // earlier without rendering the wrong local time (see restoredInputsFromUrl above).
+  if (!restoredInputsFromUrl) {
+    if (currentFromIso) document.getElementById('from-input').value = utcIsoToLocalInputValue(currentFromIso);
+    if (currentToIso) document.getElementById('to-input').value = utcIsoToLocalInputValue(currentToIso);
+    restoredInputsFromUrl = true;
+  }
+
+  // No visible "Computed: ..." label anymore (removed per request) -
+  // livePlan.computed_at is still returned by /estimate itself, so it's
+  // still checkable directly in the browser's network inspector, just no
+  // longer duplicated into the page's own UI.
+  //
+  // Solar/Battery/Grid - derived from real telemetry at or before right
+  // now (always live - this section never time-travels, regardless of
+  // what the chart below is showing), not from our own model's
+  // recommendation/zone - those describe our advice, not the system's
+  // actual physical state.
+  const liveRealitySeries = (liveHistory && liveHistory.series) || [];
+  const realPoint = findRealityAtOrBefore(liveRealitySeries, Date.now());
+  renderLiveBatteryDisplay(livePlan.soc_at_computation, realPoint, livePlan);
+  lastLivePlan = livePlan;
+
+  // "Saving"/"On-grid" names the actual tradeoff (spending grid money vs.
+  // protecting readiness), not "Stay off-grid"/"Not saving" which either
+  // reads as an instruction or undersells what's actually happening - now
+  // the tab title itself, a permanently-colored pill (see .card-tab.status
+  // above) replacing the separate badge that used to sit oddly below a
+  // static "Reasoning" label; the tab already says which one this is. No
+  // icon here (a sun doesn't make sense at night, when we're still
+  // genuinely "Saving" by running off battery with no solar involved at
+  // all) - the highlighted background alone is what distinguishes this
+  // from the plain-text Parameters tab. Colored regardless of which tab
+  // is currently selected, so the save-state stays visible even while
+  // viewing Parameters. livePlan.plain_reasoning (decide()'s own plain-
+  // language explanation, not the technical buffer-percentage version
+  // still in the raw /estimate response) says why - specifically whether
+  // we're not saving because readiness is being prioritized, not just
+  // restating the charge/discharge direction already shown next to the
+  // battery icon.
+  const reasoningTabBtn = document.getElementById('reasoning-tab-btn');
+  reasoningTabBtn.textContent = COMMAND_LABELS[livePlan.recommendation] || livePlan.recommendation || '--';
+  reasoningTabBtn.classList.add('status');
+  reasoningTabBtn.classList.toggle('grid', livePlan.recommendation === 'GRID');
+  reasoningTabBtn.classList.toggle('saving', livePlan.recommendation !== 'GRID');
+
+  document.getElementById('reasoning').textContent = livePlan.plain_reasoning || '';
+
+  // Exactly 3 paired rows, 2 columns - each pair reads left/right as the
+  // same kind of boundary shown two ways (floor vs. ceiling, sunrise vs.
+  // sunset, the battery level expected at each). Relay flips and the
+  // other previous indicators (max PV/battery capacity, transition
+  // expected) are deliberately gone, not just hidden - simplified per
+  // request, not a fixed 9-card grid to fill anymore.
+  const socAtSunset = findProjectedSocAtTime(livePlan.hourly_projection, livePlan.next_sunset_utc);
+  const batteryDetails = [];
+  if (livePlan.buffer_soc != null) batteryDetails.push(['Safety floor', livePlan.buffer_soc.toFixed(1) + '%']);
+  if (livePlan.safe_zone_soc != null) batteryDetails.push(['Safe zone', livePlan.safe_zone_soc.toFixed(0) + '%']);
+  if (livePlan.next_sunrise_utc) batteryDetails.push(['Next sunrise', fmtDateTimeWithOffset(livePlan.next_sunrise_utc)]);
+  if (livePlan.next_sunset_utc) batteryDetails.push(['Next sunset', fmtDateTimeWithOffset(livePlan.next_sunset_utc)]);
+  if (livePlan.projected_soc_at_next_sunrise != null) batteryDetails.push(['Battery level at sunrise', livePlan.projected_soc_at_next_sunrise.toFixed(1) + '%']);
+  if (socAtSunset != null) batteryDetails.push(['Battery level at sunset', socAtSunset.toFixed(1) + '%']);
+
+  document.getElementById('battery-details').innerHTML = batteryDetails.map(([label, value]) =>
+    `<div class="param-item"><div class="label">${label}</div><div class="value">${value}</div></div>`
+  ).join('');
+
+  const chartRealitySeries = (chartHistory && chartHistory.series) || [];
+  const chartOutageEvents = (chartHistory && chartHistory.outage_stats && chartHistory.outage_stats.events) || [];
+  const chartForecast = chartPlan.hourly_projection || [];
+  const chartOpts = { safeZoneSoc: chartPlan.safe_zone_soc, bufferSoc: chartPlan.buffer_soc, outageEvents: chartOutageEvents };
+  buildCombinedChart('chart-combined', chartRealitySeries, chartForecast, chartOpts);
+  renderOutageStats(chartHistory && chartHistory.outage_stats);
+  renderRangeTotals(chartHistory && chartHistory.actual_totals);
+  lastChartHistory = chartHistory;
+  lastChartRenderArgs = { realSeries: chartRealitySeries, forecast: chartForecast, opts: chartOpts };
+
+  // Same window for all three - one filter card feeds the chart, outage
+  // stats, and Bill & Savings below, so they all show the exact same
+  // resolved from/to rather than each computing (and possibly disagreeing
+  // on) their own.
+  const rangeLabel = chartHistory && chartHistory.window_start && chartHistory.window_end
+    ? `(${fmtDateTime(chartHistory.window_start)} – ${fmtDateTime(chartHistory.window_end)})`
+    : '';
+  ['chart-range-label', 'outage-range-label', 'range-econ-range-label'].forEach(id => {
+    document.getElementById(id).textContent = rangeLabel;
+  });
+
+  renderEconomics(econ);
+}
+
+// Blocks the filter form (both inputs + both buttons) for the duration of
+// a user-initiated search, unblocking only once refresh() has actually
+// finished updating the chart (or failed) - not just "request sent", since
+// the whole point is to show the search is still in progress, and refresh()
+// itself already resolves only after render() (or the error banner) runs.
+// Deliberately not applied to the header refresh button or the automatic
+// polling timer - those aren't "the filters being used", and blocking the
+// form for a routine background poll would be a false signal that a search
+// is happening when one isn't.
+function setFilterFormBusy(busy) {
+  const fromInput = document.getElementById('from-input');
+  const toInput = document.getElementById('to-input');
+  const goButton = document.getElementById('go-button');
+  const nowButton = document.getElementById('now-button');
+  const thisWeekButton = document.getElementById('this-week-button');
+  const thisMonthButton = document.getElementById('this-month-button');
+  fromInput.disabled = busy;
+  toInput.disabled = busy;
+  goButton.disabled = busy;
+  nowButton.disabled = busy;
+  thisWeekButton.disabled = busy;
+  thisMonthButton.disabled = busy;
+  goButton.innerHTML = busy ? '<span class="btn-spinner"></span>Go' : 'Go';
+}
+
+// Shared tail for every way of setting the filter (Go, Now, This week,
+// This month) - sets the resolved range, mirrors it into the visible
+// inputs and the URL, then refreshes with the same busy-state handling
+// each of them needs. fromIso/toIso of null/null means "no filter" (Now).
+async function applyDateRange(fromIso, toIso) {
+  currentFromIso = fromIso;
+  currentToIso = toIso;
+  document.getElementById('from-input').value = fromIso ? utcIsoToLocalInputValue(fromIso) : '';
+  document.getElementById('to-input').value = toIso ? utcIsoToLocalInputValue(toIso) : '';
+  updateUrlParams();
+  setFilterFormBusy(true);
+  try {
+    await refresh();
+  } finally {
+    setFilterFormBusy(false);
+  }
+}
+
+// Go applies whatever's currently in the two inputs - explicit submission
+// rather than an automatic change/input listener, since a datetime-local
+// input's change event doesn't reliably fire until both its date and time
+// portions are complete (clicking just a date in the calendar popup,
+// without also setting a time, silently does nothing with an automatic
+// listener - this is what was actually broken before).
+document.getElementById('go-button').addEventListener('click', () => {
+  const fromVal = document.getElementById('from-input').value;
+  const toVal = document.getElementById('to-input').value;
+  applyDateRange(fromVal ? localInputToUtcIso(fromVal) : null, toVal ? localInputToUtcIso(toVal) : null);
+});
+
+document.getElementById('now-button').addEventListener('click', () => applyDateRange(null, null));
+
+// This week/This month: Monday-start week, calendar month, both as an
+// explicit [start, next-start) range - effectiveChartRange() respects
+// this exactly (see its own comment), no [-2h, +24h] widening applied on
+// top, since both ends are already given.
+document.getElementById('this-week-button').addEventListener('click', () => {
+  const nowIso = new Date().toISOString();
+  const from = localWeekStart(nowIso);
+  const to = new Date(from.getTime() + 7 * 24 * 3600 * 1000);
+  applyDateRange(from.toISOString(), to.toISOString());
+});
+
+document.getElementById('this-month-button').addEventListener('click', () => {
+  const nowIso = new Date().toISOString();
+  const from = localMonthStart(nowIso, 0);
+  const to = localMonthStart(nowIso, 1);
+  applyDateRange(from.toISOString(), to.toISOString());
+});
+
+document.getElementById('refresh-button').addEventListener('click', () => {
+  if (refreshTimer) clearTimeout(refreshTimer);
+  refresh();
+});
+
+// Reasoning card's tab switcher - plain show/hide, no data implications
+// either way (Parameters is always live/current, same as Reasoning
+// itself, just a different view of the same recommendation).
+document.querySelectorAll('.card-tab').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.tab;
+    document.querySelectorAll('.card-tab').forEach(b => b.classList.toggle('active', b === btn));
+    document.getElementById('reasoning-tab-panel').hidden = tab !== 'reasoning';
+    document.getElementById('parameters-tab-panel').hidden = tab !== 'parameters';
+  });
+});
+
+// One modal shell reused by both "View" buttons (see the HTML) - each
+// caller just sets the title/body.
+function openModal(title, bodyHtml) {
+  document.getElementById('modal').classList.remove('modal-lg');
+  document.getElementById('modal-body').classList.remove('chart-body');
+  document.getElementById('modal-title').textContent = title;
+  document.getElementById('modal-body').innerHTML = bodyHtml;
+  document.getElementById('modal-overlay').hidden = false;
+}
+function closeModal() {
+  document.getElementById('modal-overlay').hidden = true;
+}
+document.getElementById('modal-close-btn').addEventListener('click', closeModal);
+document.getElementById('modal-overlay').addEventListener('click', (e) => {
+  if (e.target.id === 'modal-overlay') closeModal();
+});
+
+// A plain "YYYY-MM-DD" from /daily_totals - already a site-local calendar
+// date (see app.py's _local_day_start), not a UTC instant, so this
+// deliberately doesn't go through toLocal/UTC_OFFSET_HOURS the way
+// fmtDateTime does - that would double-shift it.
+function fmtDateOnly(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return MONTHS[m - 1] + ' ' + d + ', ' + y;
+}
+
+// Reads straight off the same chartHistory the page already fetched for
+// the chart/outage-stats card - no network call, see lastChartHistory.
+document.getElementById('outage-view-btn').addEventListener('click', () => {
+  const events = (lastChartHistory && lastChartHistory.outage_stats && lastChartHistory.outage_stats.events) || [];
+  const rows = events.map(ev =>
+    `<tr><td>${fmtDateTime(ev.start)}</td><td>${fmtDuration(ev.duration_seconds)}</td></tr>`
+  ).join('');
+  openModal('Outage Monitor — events', `
+    <table class="modal-table">
+      <thead><tr><th>Timestamp</th><th>Duration</th></tr></thead>
+      <tbody>${rows || '<tr><td class="no-data" colspan="2">No outages in this range.</td></tr>'}</tbody>
+    </table>
+  `);
+});
+
+// Unlike the outage dialog above, this genuinely needs its own request -
+// a per-day breakdown isn't already computed as a byproduct of anything
+// /history does (see /daily_totals's own docstring) - so it's fetched
+// lazily, only when this dialog is actually opened, using the exact same
+// resolved range the chart itself is currently showing.
+document.getElementById('bill-view-btn').addEventListener('click', async () => {
+  const range = effectiveChartRange();
+  openModal('Bill & Savings — by day', '<div class="modal-loading">Loading...</div>');
+  try {
+    const res = await fetch('/daily_totals' + buildQueryString(range.from, range.to));
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    const rows = (data.days || []).map(d =>
+      `<tr><td>${fmtDateOnly(d.date)}</td><td>${fmtMoney(d.savings)}</td><td>${fmtMoney(d.bill)}</td></tr>`
+    ).join('');
+    document.getElementById('modal-body').innerHTML = `
+      <table class="modal-table">
+        <thead><tr><th>Date</th><th>Total Saved</th><th>Total Billed</th></tr></thead>
+        <tbody>${rows || '<tr><td class="no-data" colspan="3">No data for this range.</td></tr>'}</tbody>
+      </table>
+    `;
+  } catch (err) {
+    document.getElementById('modal-body').innerHTML = `<div class="modal-error">Could not load: ${err.message}</div>`;
+  }
+});
+
+// Reuses the modal shell (see openModal above) but sized up via
+// .modal-lg, and re-renders the same chart data (lastChartRenderArgs -
+// no second fetch) into a fresh container at whatever size that gives it,
+// since buildCombinedChart's own viewBox scaling handles the rest.
+document.getElementById('chart-fullscreen-btn').addEventListener('click', () => {
+  if (!lastChartRenderArgs) return;
+  const legendHtml = document.getElementById('chart-legend').innerHTML;
+  document.getElementById('modal-title').textContent = 'Battery level, solar & load';
+  const modalBody = document.getElementById('modal-body');
+  modalBody.classList.add('chart-body');
+  modalBody.innerHTML = `
+    <div id="chart-combined-fullscreen"></div>
+    <div class="chart-legend">${legendHtml}</div>
+  `;
+  document.getElementById('modal').classList.add('modal-lg');
+  document.getElementById('modal-overlay').hidden = false;
+  buildCombinedChart('chart-combined-fullscreen', lastChartRenderArgs.realSeries,
+    lastChartRenderArgs.forecast, lastChartRenderArgs.opts);
+});
+
+// Self-rescheduling the same way refresh() is, and always reschedules
+// itself regardless of outcome - a transient fetch failure or lastLivePlan
+// not being ready yet (very first tick, before refresh()'s own first
+// response has landed) just means this tick does nothing, not that the
+// ticker stops. No error banner, no spinner - this is a nice-to-have
+// live feel, not the primary data path; refresh() already owns real
+// connectivity error reporting.
+async function refreshLive() {
+  if (lastLivePlan) {
+    try {
+      const res = await fetch('/latest');
+      if (res.ok) {
+        const latest = await res.json();
+        const payload = latest.payload || {};
+        const realPoint = {
+          time: latest.received_at,
+          soc: payload.soc,
+          battery_power_w: payload.battery_power_w,
+          charge_state: payload.charge_state,
+          active_input: payload.active_input,
+        };
+        renderLiveBatteryDisplay(payload.soc, realPoint, lastLivePlan);
+      }
+    } catch (err) {
+      // Silent - see comment above.
+    }
+  }
+  setTimeout(refreshLive, LIVE_POLL_MS);
+}
+
+refresh();
+refreshLive();
+
+// --- MikroTik WAN status polling ---
+
+const WAN_POLL_MS = 3000;
+
+function setWanCardState(key, state) {
+  const card = document.getElementById('wan-card-' + key);
+  const stateEl = document.getElementById('wan-state-' + key);
+  if (!card || !stateEl) return;
+  const normalized = (state || 'unknown').toLowerCase();
+  card.classList.remove('wan-up', 'wan-down', 'wan-unknown');
+  if (normalized === 'up') {
+    card.classList.add('wan-up');
+    stateEl.textContent = 'UP';
+  } else if (normalized === 'down') {
+    card.classList.add('wan-down');
+    stateEl.textContent = 'DOWN';
+  } else {
+    card.classList.add('wan-unknown');
+    stateEl.textContent = 'UNKNOWN';
+  }
+}
+
+async function refreshWanStatus() {
+  try {
+    const res = await fetch('/mikrotik_wan/latest');
+    if (!res.ok) {
+      setWanCardState('tigo', 'unknown');
+      setWanCardState('claro', 'unknown');
+      setWanCardState('clarolte', 'unknown');
+      setWanCardState('tigolte', 'unknown');
+      return;
+    }
+    const data = await res.json();
+    const payload = data.payload || {};
+    setWanCardState('tigo', payload.tigo);
+    setWanCardState('claro', payload.claro);
+    setWanCardState('clarolte', payload.clarolte);
+    setWanCardState('tigolte', payload.tigolte);
+  } catch (err) {
+    setWanCardState('tigo', 'unknown');
+    setWanCardState('claro', 'unknown');
+    setWanCardState('clarolte', 'unknown');
+    setWanCardState('tigolte', 'unknown');
+  }
+}
+
+refreshWanStatus();
+setInterval(refreshWanStatus, WAN_POLL_MS);
+
+</script>
+</body>
+</html>

@@ -1,0 +1,585 @@
+[
+    {
+        "id": "ae0001tabmain0001",
+        "type": "tab",
+        "label": "automation_engine_relay",
+        "disabled": false,
+        "info": "Phase 1: reads sensors directly and relays telemetry to the automation_engine Flask service, fetches its estimate for visibility, and runs the actual energy manager state machine (with override-consumption support). /estimate's recommendation is translated into policyOverride, which the state machine reads every cycle. The state machine has 2 outputs, both edge-triggered only (nothing fires on a no-op cycle): output 1 is the decision record (why a transition happened - reason, thresholds, override state) to /decision; output 2 is the bare numeric device command, fanned out to /log (what was actually sent) and a victron-output-vebus /Mode node (the real device write) that is deliberately left DISABLED - pre-wired for when this project is ready to actually control the Multi, but nothing reaches it while disabled. /log also receives the 'Translate /estimate into policyOverride' function's own periodic output (the full plan on every /estimate poll), a second, unrelated signal sharing the same endpoint. Do not enable the /Mode node without first confirming the state machine's own decision logic is trusted end to end.",
+        "env": []
+    },
+    {
+        "id": "ae0002socinput001",
+        "type": "victron-input-battery",
+        "z": "ae0001tabmain0001",
+        "service": "com.victronenergy.battery/512",
+        "path": "/Soc",
+        "serviceObj": {
+            "service": "com.victronenergy.battery/512",
+            "name": "Pytes battery",
+            "communityTag": "battery"
+        },
+        "pathObj": {
+            "path": "/Soc",
+            "type": "float",
+            "name": "State of charge (%)"
+        },
+        "name": "",
+        "onlyChanges": true,
+        "roundValues": "no",
+        "rateLimit": "0.2",
+        "outputs": 1,
+        "conditionalMode": false,
+        "outputTrue": "true",
+        "outputFalse": "false",
+        "debounce": "2000",
+        "x": 160,
+        "y": 60,
+        "wires": [
+            [
+                "ae0009joinnode001"
+            ]
+        ]
+    },
+    {
+        "id": "ae0003battpower01",
+        "type": "victron-input-battery",
+        "z": "ae0001tabmain0001",
+        "service": "com.victronenergy.battery/512",
+        "path": "/Dc/0/Power",
+        "serviceObj": {
+            "service": "com.victronenergy.battery/512",
+            "name": "Pytes battery",
+            "communityTag": "battery"
+        },
+        "pathObj": {
+            "path": "/Dc/0/Power",
+            "type": "float",
+            "name": "Battery power (W)"
+        },
+        "name": "",
+        "onlyChanges": true,
+        "roundValues": "no",
+        "rateLimit": "0.2",
+        "outputs": 1,
+        "conditionalMode": false,
+        "outputTrue": "true",
+        "outputFalse": "false",
+        "debounce": "2000",
+        "x": 150,
+        "y": 120,
+        "wires": [
+            [
+                "ae0009joinnode001"
+            ]
+        ]
+    },
+    {
+        "id": "ae0017battcapah01",
+        "type": "victron-input-battery",
+        "z": "ae0001tabmain0001",
+        "service": "com.victronenergy.battery/512",
+        "path": "/Capacity",
+        "serviceObj": {
+            "service": "com.victronenergy.battery/512",
+            "name": "Pytes battery",
+            "communityTag": "battery"
+        },
+        "pathObj": {
+            "path": "/Capacity",
+            "type": "float",
+            "name": "Capacity (Ah)"
+        },
+        "name": "",
+        "onlyChanges": true,
+        "roundValues": "no",
+        "rateLimit": "0.2",
+        "outputs": 1,
+        "conditionalMode": false,
+        "outputTrue": "true",
+        "outputFalse": "false",
+        "debounce": "2000",
+        "x": 140,
+        "y": 180,
+        "wires": [
+            [
+                "ae0009joinnode001"
+            ]
+        ]
+    },
+    {
+        "id": "ae0004pvpower0001",
+        "type": "victron-input-solarcharger",
+        "z": "ae0001tabmain0001",
+        "service": "com.victronenergy.solarcharger/279",
+        "path": "/Yield/Power",
+        "serviceObj": {
+            "service": "com.victronenergy.solarcharger/279",
+            "name": "SmartSolar Charger MPPT 150/35",
+            "communityTag": "solarcharger"
+        },
+        "pathObj": {
+            "path": "/Yield/Power",
+            "type": "float",
+            "name": "PV Power (W)"
+        },
+        "name": "",
+        "onlyChanges": true,
+        "roundValues": "no",
+        "rateLimit": "0.2",
+        "outputs": 1,
+        "conditionalMode": false,
+        "outputTrue": "true",
+        "outputFalse": "false",
+        "debounce": "2000",
+        "x": 200,
+        "y": 240,
+        "wires": [
+            [
+                "ae0009joinnode001"
+            ]
+        ]
+    },
+    {
+        "id": "ae0005chgstate001",
+        "type": "victron-input-solarcharger",
+        "z": "ae0001tabmain0001",
+        "service": "com.victronenergy.solarcharger/279",
+        "path": "/State",
+        "serviceObj": {
+            "service": "com.victronenergy.solarcharger/279",
+            "name": "SmartSolar Charger MPPT 150/35",
+            "communityTag": "solarcharger"
+        },
+        "pathObj": {
+            "path": "/State",
+            "type": "enum",
+            "name": "Charge state",
+            "enum": {
+                "0": "Off",
+                "2": "Fault",
+                "3": "Bulk",
+                "4": "Absorption",
+                "5": "Float",
+                "6": "Storage",
+                "7": "Equalize",
+                "245": "Off",
+                "247": "Equalize",
+                "252": "External Control"
+            }
+        },
+        "name": "",
+        "onlyChanges": true,
+        "roundValues": "no",
+        "rateLimit": "0.2",
+        "outputs": 1,
+        "conditionalMode": false,
+        "outputTrue": "true",
+        "outputFalse": "false",
+        "debounce": "2000",
+        "x": 200,
+        "y": 300,
+        "wires": [
+            [
+                "ae0009joinnode001"
+            ]
+        ]
+    },
+    {
+        "id": "ae0006activein01",
+        "type": "victron-input-vebus",
+        "z": "ae0001tabmain0001",
+        "service": "com.victronenergy.vebus/276",
+        "path": "/Ac/ActiveIn/ActiveInput",
+        "serviceObj": {
+            "service": "com.victronenergy.vebus/276",
+            "name": "MultiPlus-II 48/3000/35-50 120V",
+            "communityTag": "vebus"
+        },
+        "pathObj": {
+            "path": "/Ac/ActiveIn/ActiveInput",
+            "type": "enum",
+            "name": "Active input",
+            "enum": {
+                "0": "AC Input 1",
+                "1": "AC Input 2",
+                "240": "Disconnected"
+            }
+        },
+        "name": "",
+        "onlyChanges": true,
+        "roundValues": "no",
+        "rateLimit": "0",
+        "outputs": 1,
+        "conditionalMode": false,
+        "outputTrue": "true",
+        "outputFalse": "false",
+        "debounce": "2000",
+        "x": 190,
+        "y": 360,
+        "wires": [
+            [
+                "ae0009joinnode001"
+            ]
+        ]
+    },
+    {
+        "id": "ae0007acconsum01",
+        "type": "victron-input-system",
+        "z": "ae0001tabmain0001",
+        "service": "com.victronenergy.system/0",
+        "path": "/Ac/Consumption/L1/Power",
+        "serviceObj": {
+            "service": "com.victronenergy.system/0",
+            "name": "Venus system",
+            "communityTag": "system"
+        },
+        "pathObj": {
+            "path": "/Ac/Consumption/L1/Power",
+            "type": "float",
+            "name": "AC Consumption L1 (W)"
+        },
+        "name": "",
+        "onlyChanges": true,
+        "roundValues": "no",
+        "rateLimit": "1",
+        "outputs": 1,
+        "conditionalMode": false,
+        "outputTrue": "true",
+        "outputFalse": "false",
+        "debounce": "2000",
+        "x": 170,
+        "y": 420,
+        "wires": [
+            [
+                "ae0009joinnode001"
+            ]
+        ]
+    },
+    {
+        "id": "ae0025acinvolt001",
+        "type": "victron-input-vebus",
+        "z": "ae0001tabmain0001",
+        "service": "com.victronenergy.vebus/276",
+        "path": "/Ac/ActiveIn/L1/V",
+        "serviceObj": {
+            "service": "com.victronenergy.vebus/276",
+            "name": "MultiPlus-II 48/3000/35-50 120V",
+            "communityTag": "vebus"
+        },
+        "pathObj": {
+            "path": "/Ac/ActiveIn/L1/V",
+            "type": "float",
+            "name": "Input voltage phase 1 (VAC)"
+        },
+        "name": "",
+        "onlyChanges": true,
+        "roundValues": "2",
+        "rateLimit": "1",
+        "outputs": 1,
+        "conditionalMode": false,
+        "outputTrue": "true",
+        "outputFalse": "false",
+        "debounce": "2000",
+        "x": 240,
+        "y": 480,
+        "wires": [
+            [
+                "ae0009joinnode001"
+            ]
+        ]
+    },
+    {
+        "id": "ae0026acinfreq001",
+        "type": "victron-input-vebus",
+        "z": "ae0001tabmain0001",
+        "service": "com.victronenergy.vebus/276",
+        "path": "/Ac/ActiveIn/L1/F",
+        "serviceObj": {
+            "service": "com.victronenergy.vebus/276",
+            "name": "MultiPlus-II 48/3000/35-50 120V",
+            "communityTag": "vebus"
+        },
+        "pathObj": {
+            "path": "/Ac/ActiveIn/L1/F",
+            "type": "float",
+            "name": "Input frequency phase 1 (Hz)"
+        },
+        "name": "",
+        "onlyChanges": true,
+        "roundValues": "2",
+        "rateLimit": "1",
+        "outputs": 1,
+        "conditionalMode": false,
+        "outputTrue": "true",
+        "outputFalse": "false",
+        "debounce": "2000",
+        "x": 250,
+        "y": 540,
+        "wires": [
+            [
+                "ae0009joinnode001"
+            ]
+        ]
+    },
+    {
+        "id": "ae0009joinnode001",
+        "type": "join",
+        "z": "ae0001tabmain0001",
+        "name": "sensors",
+        "mode": "custom",
+        "build": "object",
+        "property": "payload",
+        "propertyType": "msg",
+        "key": "topic",
+        "joiner": "\\n",
+        "joinerType": "str",
+        "useparts": false,
+        "accumulate": true,
+        "timeout": "",
+        "count": "9",
+        "reduceRight": false,
+        "reduceExp": "",
+        "reduceInit": "",
+        "reduceInitType": "",
+        "reduceFixup": "",
+        "x": 590,
+        "y": 240,
+        "wires": [
+            [
+                "ae0010buildpayl01",
+                "ae0021statemach01"
+            ]
+        ]
+    },
+    {
+        "id": "ae0021statemach01",
+        "type": "function",
+        "z": "ae0001tabmain0001",
+        "name": "Energy Manager (state machine, with overrides)",
+        "func": "__STATE_MACHINE_WITH_OVERRIDES_JS__",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 780,
+        "y": 480,
+        "wires": [
+            [
+                "ae0027decisiondbg1"
+            ],
+            [
+                "ae0028modecontrol1",
+                "ae0022telemetrydbg1"
+            ]
+        ]
+    },
+    {
+        "id": "ae0022telemetrydbg1",
+        "type": "http request",
+        "z": "ae0001tabmain0001",
+        "name": "automation_engine /log",
+        "method": "POST",
+        "ret": "txt",
+        "paytoqs": "ignore",
+        "url": "http://__AUTOMATION_SERVER_HOST__:__AUTOMATION_SERVER_PORT__/log",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 1170,
+        "y": 640,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "ae0028modecontrol1",
+        "type": "victron-output-vebus",
+        "z": "ae0001tabmain0001",
+        "d": true,
+        "service": "com.victronenergy.vebus/276",
+        "path": "/Mode",
+        "serviceObj": {
+            "service": "com.victronenergy.vebus/276",
+            "name": "MultiPlus-II 48/3000/35-50 120V",
+            "communityTag": "vebus"
+        },
+        "pathObj": {
+            "path": "/Mode",
+            "type": "enum",
+            "name": "Switch Position",
+            "enum": {
+                "1": "Charger Only",
+                "2": "Inverter Only",
+                "3": "On",
+                "4": "Off"
+            },
+            "mode": "both"
+        },
+        "name": "",
+        "onlyChanges": false,
+        "roundValues": "no",
+        "rateLimit": 0,
+        "outputs": 0,
+        "conditionalMode": false,
+        "condition1Operator": ">",
+        "condition2Enabled": false,
+        "condition2Service": "",
+        "condition2Path": "",
+        "condition2Operator": ">",
+        "logicOperator": "AND",
+        "outputTrue": "true",
+        "outputFalse": "false",
+        "outputOnChange": false,
+        "debounce": 2000,
+        "x": 1250,
+        "y": 540,
+        "wires": []
+    },
+    {
+        "id": "ae0027decisiondbg1",
+        "type": "http request",
+        "z": "ae0001tabmain0001",
+        "name": "automation_engine /decision",
+        "method": "POST",
+        "ret": "txt",
+        "paytoqs": "ignore",
+        "url": "http://__AUTOMATION_SERVER_HOST__:__AUTOMATION_SERVER_PORT__/decision",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 1180,
+        "y": 400,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "ae0010buildpayl01",
+        "type": "function",
+        "z": "ae0001tabmain0001",
+        "name": "Build automation_engine payload",
+        "func": "const p = msg.payload;\n\n// Keys are \"Device name - Field name\", the actual msg.topic format\n// node-red-contrib-victron nodes emit (confirmed against a real join\n// payload) - not the bare field name alone.\nmsg.payload = {\n    soc                  : p[\"Pytes battery - State of charge (%)\"],\n    battery_power_w      : p[\"Pytes battery - Battery power (W)\"],\n    battery_capacity_ah  : p[\"Pytes battery - Capacity (Ah)\"],\n    pv_power_w           : p[\"SmartSolar Charger MPPT 150/35 - PV Power (W)\"],\n    ac_consumption_l1_w  : p[\"Venus system - AC Consumption L1 (W)\"],\n    charge_state         : p[\"SmartSolar Charger MPPT 150/35 - Charge state\"],\n    active_input         : p[\"MultiPlus-II 48/3000/35-50 120V - Active input\"],\n    ac_input_voltage_v   : p[\"MultiPlus-II 48/3000/35-50 120V - Input voltage phase 1 (VAC)\"],\n    ac_input_frequency_hz: p[\"MultiPlus-II 48/3000/35-50 120V - Input frequency phase 1 (Hz)\"]\n};\nmsg.requestTimeout = 5000;\n\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 860,
+        "y": 240,
+        "wires": [
+            [
+                "ae0011httppost001"
+            ]
+        ]
+    },
+    {
+        "id": "ae0011httppost001",
+        "type": "http request",
+        "z": "ae0001tabmain0001",
+        "name": "automation_engine /telemetry",
+        "method": "POST",
+        "ret": "txt",
+        "paytoqs": "ignore",
+        "url": "http://__AUTOMATION_SERVER_HOST__:__AUTOMATION_SERVER_PORT__/telemetry",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 1190,
+        "y": 240,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "ae0012injectest01",
+        "type": "inject",
+        "z": "ae0001tabmain0001",
+        "name": "every 10 min",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "600",
+        "crontab": "",
+        "once": true,
+        "onceDelay": "10",
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 220,
+        "y": 720,
+        "wires": [
+            [
+                "ae0013httpget0001"
+            ]
+        ]
+    },
+    {
+        "id": "ae0013httpget0001",
+        "type": "http request",
+        "z": "ae0001tabmain0001",
+        "name": "automation_engine /estimate",
+        "method": "GET",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "http://__AUTOMATION_SERVER_HOST__:__AUTOMATION_SERVER_PORT__/estimate",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 480,
+        "y": 720,
+        "wires": [
+            [
+                "ae0014showonly001"
+            ]
+        ]
+    },
+    {
+        "id": "ae0014showonly001",
+        "type": "function",
+        "z": "ae0001tabmain0001",
+        "name": "Translate /estimate into policyOverride",
+        "func": "// Feeds this fork's own state machine (see the function node above),\n// not the real production flow - the fork's device-command output goes\n// to a real victron-output-vebus node, but it's deliberately left\n// disabled, so this only affects the logged simulation for now. GRID ->\n// a time-boxed override_grid request; AUTO (or anything else) -> clear\n// any override, let the fork's own automatic SOC/daylight logic run.\nconst plan = msg.payload || {};\nconst rec = plan.recommendation || \"AUTO\";\nconst computedAt = plan.computed_at || new Date().toISOString();\n\nlet override = {};\nif (rec === \"GRID\") {\n    override = {\n        override_grid: true,\n        override_id: computedAt,\n        override_expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString()\n    };\n}\nglobal.set(\"policyOverride\", override);\n\nnode.status({\n    fill: rec === \"GRID\" ? \"yellow\" : \"green\",\n    shape: \"dot\",\n    text: `${plan.zone || \"?\"} | ${rec} | ${computedAt}`\n});\n\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 810,
+        "y": 720,
+        "wires": [
+            [
+                "ae0022telemetrydbg1"
+            ]
+        ]
+    },
+    {
+        "id": "b95e3601bab90770",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "@victronenergy/node-red-contrib-victron": "1.6.64"
+        }
+    }
+]

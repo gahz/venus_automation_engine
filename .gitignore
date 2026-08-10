@@ -1,0 +1,26 @@
+# Environment / secrets - real coordinates, the local server's address, and
+# any future credentials live here, never committed. See service/.env.example.
+.env
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Ephemeral computed state only (latest snapshot, current recommendation),
+# presented directly inside data/ - rebuilt fresh from data/trends/ at any
+# time, nothing lost by deleting these. data/trends/ is NOT listed here on
+# purpose: daily-rotating telemetry, predictions, and forecast data, tracked
+# in git rather than treated as disposable. See predictive_model.py's TODO
+# about periodic manual cleanup. The pattern below only matches files
+# directly in data/, not the data/trends/ subfolder.
+data/*.json
+
+# Generated from its .template.json counterpart by build.sh - embeds the
+# real local server host and port from .env, not the template placeholders
+node_red/predictive_model_relay.json
+
+# macOS
+.DS_Store
+data/*

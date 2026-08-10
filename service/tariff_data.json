@@ -1,0 +1,59 @@
+{
+  "description": "Nicaragua residential electricity tariff (DISNORTE/DISSUR, T-70 BT DOMESTICO).",
+  "reference_bills": [
+    {
+      "period": "April 2025",
+      "kwh": 288,
+      "energy": 2092.64,
+      "alumbrado": 93.93,
+      "comercializacion": 105.03,
+      "regulacion": 22.92,
+      "iva": 347.18,
+      "total": 2661.70
+    },
+    {
+      "period": "13/03/2026-13/04/2026",
+      "kwh": 346,
+      "energy": 2579.23,
+      "alumbrado": 93.93,
+      "comercializacion": 105.03,
+      "regulacion": 27.78,
+      "iva": 420.90,
+      "total": 3226.87,
+      "note": "Different customer/city (Managua) than the other two bills (Granada), same T0 BT. DOMESTICO tariff. Alumbrado/comercializacion identical to the 288 kWh bill despite different kWh - the key data point that disproved 'proportional to kWh' in favor of the bracket hypothesis below."
+    },
+    {
+      "period": "17/03/2026-16/04/2026",
+      "kwh": 1187,
+      "energy": 13372.92,
+      "alumbrado": 979.99,
+      "comercializacion": 420.11,
+      "regulacion": 147.73,
+      "iva": 2238.11,
+      "total": 17158.86,
+      "note": "'Total Facturado' for this billing period only - the bill also showed a separate 'Detalle de Deuda' arrears balance of 21,030.23, which is unrelated prior debt, not part of this period's usage charge, and deliberately excluded here."
+    }
+  ],
+  "tiers": [
+    { "up_to": 25, "rate": 2.48070 },
+    { "up_to": 50, "rate": 5.93370 },
+    { "up_to": 100, "rate": 6.22120 },
+    { "up_to": 150, "rate": 8.26930 },
+    { "up_to": 500, "rate": 8.38950 },
+    { "up_to": 1000, "rate": 13.32530 },
+    { "up_to": null, "rate": 15.18210 }
+  ],
+  "regulacion_rate": 0.01,
+  "iva_rate": 0.15,
+  "alumbrado_comercializacion_brackets": [
+    { "up_to": 500, "alumbrado": 93.93, "comercializacion": 105.03, "confirmed": true },
+    { "up_to": 1000, "alumbrado": 979.99, "comercializacion": 420.11, "confirmed": true },
+    { "up_to": null, "alumbrado": 979.99, "comercializacion": 420.11, "confirmed": false }
+  ],
+  "confidence": {
+    "tiers": "confirmed exact against bill data spanning 288-1187 kWh - rates read directly off a bill's own printed C$/kWh column (not back-solved), reconciling to the cent across every tier block seen so far. The 500 and 1000 kWh boundaries were revealed by the higher-consumption bill - smaller bills never reached far enough to show that the 8.38950 rate caps at 500 kWh, or that two further, more expensive tiers exist above that.",
+    "regulacion_rate": "confirmed exact against every bill ingested so far",
+    "iva_rate": "confirmed exact against every bill ingested so far (15%, standard Nicaragua VAT)",
+    "alumbrado_and_comercializacion": "A flat fee per consumption bracket (see alumbrado_comercializacion_brackets above), using the same boundaries as the energy tariff - NOT proportional to kWh, and NOT computed progressively like energy is. This is a guess reconstructed from whatever bill data was available, not an official rate sheet - treat entries with confirmed:false as an extrapolated placeholder, most likely wrong, not a real number. Unconfirmed brackets below 150 kWh assume the same flat values as the 150-500 bracket (administrative/fixed-cost-style charges plausibly don't shrink further for smaller customers, but this is unverified). The >1000 kWh bracket reuses the last confirmed values as a floor rather than extrapolating the observed jump between brackets further upward, since compounding that jump again would produce a number with no evidence behind it at all."
+  }
+}
