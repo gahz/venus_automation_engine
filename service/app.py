@@ -259,9 +259,35 @@ def receive_mikrotik_wan():
                 value = s
         normalized[key] = value
 
+    # Compact record for durable daily log.
     record = {"received_at": now.isoformat(), "payload": normalized}
     storage.append_daily_jsonl(constants.MIKROTIK_WAN_PREFIX, now, record)
-    storage.write_json(constants.LATEST_MIKROTIK_WAN_FILE, record)
+
+    # Maintain a short in-memory history (last 4 snapshots) inside the
+    # latest_mikrotik_wan.json file so /mikrotik_wan/latest can cheaply
+    # compute failure levels without re-reading an entire day's JSONL.
+    prev = storage.read_json(constants.LATEST_MIKROTIK_WAN_FILE, default=None)
+    history = []
+    if isinstance(prev, dict):
+        prev_history = prev.get("history")
+        if isinstance(prev_history, list):
+            history.extend([h for h in prev_history if isinstance(h, dict)])
+        else:
+            prev_payload = prev.get("payload")
+            prev_received_at = prev.get("received_at")
+            if isinstance(prev_payload, dict) and isinstance(prev_received_at, str):
+                history.append({"received_at": prev_received_at, "payload": prev_payload})
+
+    history.append(record)
+    if len(history) > 4:
+        history = history[-4:]
+
+    latest_with_history = {
+        "received_at": record["received_at"],
+        "payload": normalized,
+        "history": history,
+    }
+    storage.write_json(constants.LATEST_MIKROTIK_WAN_FILE, latest_with_history)
     return jsonify({"status": "ok"})
 
 
@@ -270,10 +296,45 @@ def get_mikrotik_wan_latest():
     """Latest MikroTik WAN status snapshot for dashboards.
 
     Returns 503 until at least one WAN status record has been ingested.
+
+    Also augments the latest snapshot with a lightweight per-WAN
+    ``failure_level`` based on the last few records (0-3 inclusive):
+
+    * 0 - healthy or flapping back to UP
+    * 1-3 - increasing confidence the WAN is truly down (more recent
+      snapshots in a row reporting ``down``).
     """
     latest = storage.read_json(constants.LATEST_MIKROTIK_WAN_FILE)
     if latest is None or latest.get("payload") in (None, {}):
         return jsonify({"error": "no WAN status yet"}), 503
+
+    history = latest.get("history")
+    # Fall back to just the latest snapshot if no explicit history was
+    # recorded yet (older deployments).
+    if not isinstance(history, list):
+        payload = latest.get("payload") or {}
+        received_at = latest.get("received_at") or ""
+        history = [{"received_at": received_at, "payload": payload}]
+
+    keys = ("tigo", "claro", "clarolte", "tigolte")
+    failure_level = {}
+    for key in keys:
+        states = []
+        for entry in history[-4:]:
+            payload = entry.get("payload") if isinstance(entry, dict) else None
+            if not isinstance(payload, dict):
+                continue
+            raw = payload.get(key)
+            if raw is None:
+                continue
+            states.append(str(raw).strip().lower())
+
+        down_count = sum(1 for s in states if s == "down")
+        # Clamp into the 0-3 range regardless of however many samples we
+        # actually saw (early boot may have fewer than 4 records yet).
+        failure_level[key] = min(max(down_count, 0), 3)
+
+    latest["failure_level"] = failure_level
     return jsonify(latest)
 
 
@@ -319,7 +380,99 @@ def get_mikrotik_resource_latest():
     latest = storage.read_json(constants.LATEST_MIKROTIK_RESOURCE_FILE)
     if latest is None or latest.get("payload") in (None, {}):
         return jsonify({"error": "no router resource snapshot yet"}), 503
+
+    payload = latest.get("payload") or {}
+    cpu_raw = payload.get("cpu")
+    try:
+        cpu_pct = float(cpu_raw)
+    except (TypeError, ValueError):
+        cpu_pct = None
+
+    free_mem = payload.get("free_mem")
+    total_mem = payload.get("total_mem")
+    mem_pct = None
+    try:
+        free_mem_f = float(free_mem)
+        total_mem_f = float(total_mem)
+        if total_mem_f > 0:
+            mem_pct = (1.0 - (free_mem_f / total_mem_f)) * 100.0
+    except (TypeError, ValueError, ZeroDivisionError):
+        mem_pct = None
+
+    free_hdd = payload.get("free_hdd")
+    total_hdd = payload.get("total_hdd")
+    hdd_pct = None
+    try:
+        free_hdd_f = float(free_hdd)
+        total_hdd_f = float(total_hdd)
+        if total_hdd_f > 0:
+            hdd_pct = (1.0 - (free_hdd_f / total_hdd_f)) * 100.0
+    except (TypeError, ValueError, ZeroDivisionError):
+        hdd_pct = None
+
+    payload["cpu_pct"] = round(cpu_pct, 1) if cpu_pct is not None else None
+    payload["mem_pct"] = round(mem_pct, 1) if mem_pct is not None else None
+    payload["hdd_pct"] = round(hdd_pct, 1) if hdd_pct is not None else None
+    latest["payload"] = payload
     return jsonify(latest)
+
+
+@app.route("/mikrotik_resource/max_today", methods=["GET"])
+def get_mikrotik_resource_max_today():
+    """Max CPU and RAM usage seen so far today from MikroTik resource logs.
+
+    Scans today's mikrotik_resource-YYYY-MM-DD.jsonl file and derives:
+      - max_cpu_pct: maximum CPU percentage observed
+      - max_mem_pct: maximum used-memory percentage observed
+    """
+    now = datetime.now(timezone.utc)
+    max_cpu = 0.0
+    max_mem = 0.0
+    any_rows = False
+
+    for record in storage.read_daily_jsonl(constants.MIKROTIK_RESOURCE_PREFIX, now) or []:
+        payload = record.get("payload") or {}
+
+        # CPU is already a percent string from RouterOS /system resource.
+        cpu_raw = payload.get("cpu")
+        try:
+            cpu_val = float(cpu_raw)
+        except (TypeError, ValueError):
+            cpu_val = None
+        if cpu_val is not None:
+            any_rows = True
+            if cpu_val > max_cpu:
+                max_cpu = cpu_val
+
+        # Memory: derive used% from free/total.
+        free_mem = payload.get("free_mem")
+        total_mem = payload.get("total_mem")
+        try:
+            free_mem_f = float(free_mem)
+            total_mem_f = float(total_mem)
+            if total_mem_f > 0:
+                mem_val = (1.0 - (free_mem_f / total_mem_f)) * 100.0
+            else:
+                mem_val = None
+        except (TypeError, ValueError, ZeroDivisionError):
+            mem_val = None
+        if mem_val is not None:
+            any_rows = True
+            if mem_val > max_mem:
+                max_mem = mem_val
+
+    if not any_rows:
+        return jsonify({"error": "no router resource snapshot yet"}), 503
+
+    return jsonify(
+        {
+            "date": now.date().isoformat(),
+            "payload": {
+                "max_cpu_pct": round(max_cpu, 1),
+                "max_mem_pct": round(max_mem, 1),
+            },
+        }
+    )
 
 
 @app.route("/mikrotik_snapshot", methods=["GET", "POST"])
