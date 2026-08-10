@@ -23,53 +23,6 @@
     --blue-bg: #182543;
     --gray: #9aa1ab;
     --gray-bg: #262a33;
-    /* Base duration for WAN "hack" failure pulse - tweak to speed up or
-       slow down the red flicker sequence when a link goes down. */
-    --wan-hack-pulse-duration: 0.6s;
-  }
-  .wan-magi .resource-status {
-    grid-column: left-header-start / left-header-end;
-    grid-row: header / status;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: center;
-    margin-left: 25%;
-    margin-top: 5%;
-    font-size: 2.4cqh; /* ~50% larger than original 1.6cqh */
-  }
-  .wan-magi .resource-status .res-label {
-    color: #ff8d00;
-    margin-bottom: 0.4cqh;
-  }
-  .wan-magi .resource-status .res-line {
-    margin-bottom: 0.5cqh;
-  }
-  .wan-magi .resource-status .res-line.res-spacer {
-    margin-bottom: 1.2cqh;
-  }
-  .wan-magi .resource-status .res-line span {
-    color: #ff8d00;
-  }
-  .wan-magi .resource-status .res-bar-track {
-    position: relative;
-    width: 100%;
-    max-width: 120px; /* ~20% wider than before */
-    height: 1.6cqh;   /* ~7% taller than 1.5cqh */
-    background: #111;
-    border: 1px solid #444;
-    overflow: hidden;
-    margin-top: 0.2cqh;
-  }
-  .wan-magi .resource-status .res-bar-fill {
-    position: absolute;
-    inset: 0;
-    width: 0%;
-    background: #3cab6d;
-    transition: width 0.3s ease, background-color 0.3s ease;
-  }
-  .wan-magi .resource-status .res-bar-fill.high {
-    background: #7f1010;
   }
   * { box-sizing: border-box; }
   body {
@@ -77,16 +30,9 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     background: var(--bg);
     color: var(--text);
-    padding: 0;
-    min-height: 100vh;
+    padding: 24px 16px 60px;
   }
-  .wrap {
-    max-width: 100%;
-    margin: 0 auto;
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-  }
+  .wrap { max-width: 900px; margin: 0 auto; }
   header {
     display: flex;
     justify-content: space-between;
@@ -118,7 +64,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 20px; /* another ~25% larger */
+    font-size: 13px;
     color: var(--muted);
     flex-wrap: wrap;
   }
@@ -173,22 +119,18 @@
   }
   .dashboard-grid {
     display: grid;
-    grid-template-columns: minmax(220px, 1fr) 3fr;
-    grid-template-rows: 1fr;
-    gap: 12px;
-    margin-bottom: 0;
-    flex: 1 1 auto;
-    align-items: stretch;
+    grid-template-columns: minmax(140px, 1fr) 2.2fr;
+    grid-template-rows: repeat(3, auto);
+    gap: 16px;
+    margin-bottom: 16px;
   }
-  .dashboard-grid .battery-card { grid-column: 1; grid-row: 1; }
-  .dashboard-grid .wan-status-card { grid-column: 2; grid-row: 1; }
+  .dashboard-grid .battery-card { grid-column: 1; grid-row: 1 / span 3; }
   .dashboard-grid .reasoning-card { grid-column: 2; grid-row: 1; }
   .dashboard-grid .savings-card { grid-column: 2; grid-row: 2; }
   .dashboard-grid .bill-card { grid-column: 2; grid-row: 3; }
   @media (max-width: 600px) {
     .dashboard-grid { grid-template-columns: 1fr; }
     .dashboard-grid .battery-card,
-    .dashboard-grid .wan-status-card,
     .dashboard-grid .reasoning-card,
     .dashboard-grid .savings-card,
     .dashboard-grid .bill-card { grid-column: 1; grid-row: auto; }
@@ -196,357 +138,17 @@
   .battery-card {
     display: flex;
     flex-direction: column;
-    align-items: stretch;
-    justify-content: flex-start;
-    gap: 0;
-  }
-  .battery-diagram {
-    flex: 0 0 80%;
-    display: flex;
-    align-items: stretch;
-    justify-content: center;
-    padding: 0 0 2px; /* tiny gap below the battery+SOC block */
-  }
-  .battery-visual {
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: flex-start;
-  }
-  .battery-visual #battery-icon {
-    flex: 1 1 auto;
-    display: flex;
-    align-items: stretch;
-  }
-  .battery-visual .soc-big {
-    margin-top: 2px; /* SOC sits just under the battery graphic */
-  }
-  .battery-meta {
-    flex: 1 1 auto;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: flex-start; /* SOC hugs the battery immediately below */
-    gap: 4px;
-  }
-  .battery-card,
-  .wan-status-card {
-    background: #050303;
-    border: 2px solid #ff8d00;
-    box-shadow: 0 0 0 1px rgba(255, 141, 0, 0.2);
-    overflow: hidden; /* ensure inner WAN MAGI frame never overflows card */
-  }
-  .battery-card,
-  .wan-status-card,
-  .battery-card *:not(button),
-  .wan-status-card *:not(button) {
-    font-family: 'Lucida Console', 'Lucida Sans Typewriter', monospace;
-  }
-  .wan-status-card h2 {
-    color: #ff8d00;
-    margin-top: 0;
-    margin-bottom: 12px;
-    font-size: 14px;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-  }
-  .wan-status-card .wan-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-  }
-  .wan-card {
-    background: var(--gray-bg);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 20px;
-    min-height: 90px;
-    display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
-    text-align: center;
-    color: var(--muted);
-    font-weight: 600;
-    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+    gap: 10px;
   }
-  .wan-name {
-    font-size: 12px;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    margin-bottom: 4px;
-  }
-  .wan-state {
-    font-size: 22px;
-    font-weight: 700;
-  }
-  .wan-card.wan-up {
-    background: var(--green-bg);
-    border-color: var(--green);
-    color: var(--green);
-  }
-  .wan-card.wan-down {
-    background: #3a1e1e;
-    border-color: #e05252;
-    color: #f28b8b;
-    animation: wan-pulse 1.2s ease-in-out infinite;
-  }
-  .wan-card.wan-unknown {
-    background: var(--gray-bg);
-    border-color: var(--border);
-    color: var(--muted);
-  }
-  @keyframes wan-pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.4; }
-  }
-  /* MAGI-inspired WAN status layout */
-  .wan-magi {
-    display: grid;
-    grid-template-columns:
-      [left-header-start]
-      20px
-      [casper-start status]
-      2fr
-      [left-header-end balthasar-start casper-balthasar-connection]
-      0.5fr
-      [casper-end title casper-melchior-connection]
-      1fr
-      [balthasar-melchior-connection melchior-start]
-      0.5fr
-      [right-header-start balthasar-end response]
-      2fr
-      [melchior-end]
-      20px
-      [right-header-end];
-    grid-template-rows:
-      20px
-      [header balthasar-start]
-      2fr
-      [status response]
-      2fr
-      [casper-start melchior-start casper-balthasar-connection balthasar-melchior-connection]
-      1fr
-      [balthasar-end title casper-melchior-connection]
-      3fr
-      [casper-end melchior-end]
-      20px;
-    height: calc(100% - 24px);
-    margin: 12px 0; /* ensure a clear gap from the card's top/bottom padding */
-    container-type: size;
-    border: 2px solid #ff8d00;
-    background: #000;
-    position: relative;
-    overflow: hidden;
-  }
-  .wan-magi .title {
-    grid-area: title / title;
-    color: #ff8d00;
-    text-align: center;
-    font-size: 3.5cqh;
-    font-weight: bold;
-    letter-spacing: 0.18em;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.7cqh;
-    transform: translateY(-25%);
-  }
-  .wan-magi .title .glados-label {
-    text-transform: uppercase;
-    letter-spacing: 0.22em;
-    color: #ff8d00;
-  }
-  .wan-magi .title .glados-label.glados-hot {
-    color: #7f1010;
-  }
-  .wan-magi .title .glados-usage {
-    width: 100%;
-    max-width: 80%;
-    display: flex;
-    flex-direction: column;
-    gap: 0.4cqh;
-  }
-  .wan-magi .title .usage-track {
-    position: relative;
-    width: 100%;
-    height: 1.3cqh; /* another ~15% taller for readability */
-    background: #111;
-    border: 1px solid #444;
-    overflow: hidden;
-  }
-  .wan-magi .title .usage-fill {
-    position: absolute;
-    inset: 0;
-    width: 0%;
-    background: #3cab6d;
-    transition: width 0.3s ease, background-color 0.3s ease;
-  }
-  .wan-magi .title .usage-fill.usage-high {
-    background: #7f1010;
-  }
-  .wan-magi .title .glados-status {
-    font-size: 1.5cqh;
-    line-height: 1.3;
-  }
-  .wan-magi .title .glados-status .status-line {
-    color: #ff8d00;
-  }
-  .wan-magi .wise-man {
-    display: flex;
-    background: #ff8d00;
-    padding: 2px;  /* thinner orange frame, closer to original MAGI */
-    overflow: hidden; /* ensure inner node never visually overflows the frame */
-  }
-  .wan-magi .node {
-    width: 100%;
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    font-family: 'Lucida Console', monospace;
-    text-transform: uppercase;
-    background: #111;
-    color: #888;
-    gap: 0.8cqh;
-  }
-  .wan-magi .wan-label {
-    font-size: 4.6cqh;
-    letter-spacing: 0.22em;
-    font-weight: 900;
-  }
-  .wan-magi .wan-status {
-    display: none;
-  }
-  .wan-magi .node.wan-up {
-    /* Slightly dimmed MAGI green so it’s easier on the eyes. */
-    background: #3cab6d;
-    color: #000;
-  }
-  .wan-magi .node.wan-down {
-    /* Slightly dimmed MAGI red, still clearly "error" but less harsh. */
-    background: #7f1010;
-    color: #000;
-    position: relative;
-    overflow: hidden;
-  }
-  .wan-magi .node.wan-unknown {
-    background: #111;
-    color: #555;
-  }
-  /* Labels stay black and bold regardless of up/down/unknown node color,
-     echoing the original MAGI wise-man nameplates. */
-  .wan-magi .node .wan-label {
-    color: #000;
-  }
-  /* Red "hack" overlay - turned on only for down nodes with a non-zero
-     failure_level (wan-fail-1/2/3). A subtle grid of tiny squares, pulsed
-     at a configurable base rate. */
-  .wan-magi .node.wan-down::after {
-    content: "";
-    position: absolute;
-    inset: 3px;
-    background-image:
-      repeating-linear-gradient(135deg,
-        rgba(255, 0, 0, 0.45) 0,
-        rgba(255, 0, 0, 0.45) 2px,
-        transparent 2px,
-        transparent 4px);
-    opacity: 0;
-    pointer-events: none;
-    mix-blend-mode: screen;
-    transform: translate3d(0, 0, 0);
-  }
-
-  @keyframes wan-hack-pulse {
-    0%, 100% { opacity: 0.1; transform: translate3d(0, 0, 0); }
-    25% { opacity: 0.5; transform: translate3d(-1px, 0, 0); }
-    50% { opacity: 0.9; transform: translate3d(0, -1px, 0); }
-    75% { opacity: 0.4; transform: translate3d(1px, 0, 0); }
-  }
-
-  .wan-magi .node.wan-down.wan-fail-1::after {
-    opacity: 0.4;
-    animation: wan-hack-pulse var(--wan-hack-pulse-duration) infinite steps(4, end);
-  }
-
-  .wan-magi .node.wan-down.wan-fail-2::after {
-    opacity: 0.6;
-    animation: wan-hack-pulse calc(var(--wan-hack-pulse-duration) * 0.7) infinite steps(4, end);
-  }
-
-  .wan-magi .node.wan-down.wan-fail-3::after {
-    opacity: 0.85;
-    animation: wan-hack-pulse calc(var(--wan-hack-pulse-duration) * 0.5) infinite steps(4, end);
-  }
-  .wan-magi .wise-man.melchior {
-    grid-area: melchior-start / melchior-start / melchior-end / melchior-end;
-  }
-  .wan-magi .wise-man.melchior {
-    clip-path: polygon(35% 0, 100% 0, 100% 100%, 0 100%, 0 44%);
-  }
-  .wan-magi .wise-man.melchior .node {
-    /* Slightly inset inner polygon to stay inside the orange frame. */
-    clip-path: polygon(37% 3%, 98% 3%, 98% 98%, 3% 98%, 3% 47%);
-  }
-  .wan-magi .wise-man.balthasar {
-    grid-area: balthasar-start / balthasar-start / balthasar-end / balthasar-end;
-    padding: 8px 8px 14px; /* keep the inner LTE bucket size from the earlier "looks far better" state */
-    flex-direction: column;
-    gap: 0;              /* minimal vertical gap between TIGO+ and CLARO+ */
-  }
-  .wan-magi .wise-man.balthasar {
-    clip-path: polygon(0 0, 100% 0, 100% 80%, 75% 100%, 25% 100%, 0 80%);
-  }
-  .wan-magi .wise-man.balthasar .node {
-    /* Inset inner LTE polygons so TIGO+/CLARO+ corners never collide
-       with the outer bucket corners, with mirrored top/bottom notches
-       to resemble an antenna shape. */
-    clip-path: polygon(6% 24%, 30% 8%, 70% 8%, 94% 24%, 94% 72%, 70% 88%, 30% 88%, 6% 72%);
-  }
-  .wan-magi .wise-man.casper {
-    grid-area: casper-start / casper-start / casper-end / casper-end;
-  }
-  .wan-magi .wise-man.casper {
-    clip-path: polygon(0 0, 65% 0, 100% 44%, 100% 100%, 0 100%);
-  }
-  .wan-magi .wise-man.casper .node {
-    /* Slightly inset inner polygon for TIGO so it stays within frame. */
-    clip-path: polygon(3% 3%, 63% 3%, 97% 46%, 97% 97%, 3% 97%);
-  }
-  /* Nudge CLARO+ (LTE) further upward so it sits noticeably closer to TIGO+
-     without changing either shape's own size or width. */
-  #wan-node-clarolte {
-    transform: translateY(-18px);
-  }
-  .wan-magi .connection {
-    height: 10px;
-    background: #ff8d00;
-    align-self: center;
-    margin: -10%;
-  }
-  .wan-magi .connection.casper-balthasar {
-    grid-area: casper-balthasar-connection;
-    transform: rotate(-54deg);
-  }
-  .wan-magi .connection.casper-melchior {
-    grid-area: casper-melchior-connection;
-  }
-  .wan-magi .connection.balthasar-melchior {
-    grid-area: balthasar-melchior-connection;
-    transform: rotate(54deg);
-  }
-  .summary-hidden { display: none; }
   /* The gradient itself (backgroundImage) is set in JS per render, from
      whichever direction the battery is actually going right now - red-to-
      yellow while discharging (echoing the gauge's own discharge pulse),
      white-to-green while charging. The %-sign stays plain and muted (see
      the rule right below) - only the number itself gets the gradient. */
   .soc-big {
-    font-size: 82px; /* ~10% larger than 74px */
+    font-size: 44px;
     font-weight: 700;
     line-height: 1;
     -webkit-background-clip: text;
@@ -572,18 +174,17 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 36px; /* ~10% larger than 32px */
+    font-size: 18px;
     font-weight: 700;
     color: var(--muted);
     margin-bottom: 4px;
-    min-height: 1.4em; /* keep height stable even when label is hidden */
   }
   .charge-watts {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    font-size: 26px; /* ~10% larger than 23px */
+    font-size: 13px;
     font-weight: 600;
     color: var(--muted);
   }
@@ -867,75 +468,25 @@
 </head>
 <body>
 <div class="wrap">
+  <header>
+    <h1>Automation Engine</h1>
+    <div class="header-right">
+      <button type="button" id="refresh-button" title="Refresh now" aria-label="Refresh now">&#8635;</button>
+    </div>
+  </header>
+
   <div id="error-banner"></div>
 
   <!-- SOC + decision + economics - always live, never affected by the
        chart's own date filter below. -->
   <div class="dashboard-grid">
     <div class="card battery-card">
-      <div class="battery-diagram">
-        <div class="battery-visual">
-          <div id="battery-icon"></div>
-          <div class="soc-big" id="soc-big">--<small>%</small></div>
-        </div>
-      </div>
-      <div class="battery-meta">
-        <div class="charge-indicator" id="charge-indicator"></div>
-        <div class="charge-watts" id="charge-watts"></div>
-      </div>
+      <div id="battery-icon"></div>
+      <div class="soc-big" id="soc-big">--<small>%</small></div>
+      <div class="charge-indicator" id="charge-indicator"></div>
+      <div class="charge-watts" id="charge-watts"></div>
     </div>
-    <div class="card wan-status-card">
-      <h2>WAN Status</h2>
-      <div class="wan-magi">
-        <div class="resource-status">
-          <div class="res-label">RESOURCES</div>
-          <div class="res-line">CPU: <span id="res-cpu-text">0%</span></div>
-          <div class="res-bar-track"><div id="res-cpu-bar" class="res-bar-fill"></div></div>
-          <div class="res-line">MAX: <span id="res-cpu-max-text">0%</span></div>
-          <div class="res-line res-spacer"></div>
-          <div class="res-line">RAM: <span id="res-ram-text">0%</span></div>
-          <div class="res-bar-track"><div id="res-ram-bar" class="res-bar-fill"></div></div>
-          <div class="res-line">MAX: <span id="res-ram-max-text">0%</span></div>
-        </div>
-
-        <div class="connection casper-balthasar"></div>
-        <div class="connection casper-melchior"></div>
-        <div class="connection balthasar-melchior"></div>
-
-        <!-- CASPER → Tigo -->
-        <div class="wise-man casper">
-          <div id="wan-node-tigo" class="node wan-unknown">
-            <div class="wan-label">TIGO</div>
-            <div class="wan-status">--</div>
-          </div>
-        </div>
-
-        <!-- MELCHIOR → Claro -->
-        <div class="wise-man melchior">
-          <div id="wan-node-claro" class="node wan-unknown">
-            <div class="wan-label">CLARO</div>
-            <div class="wan-status">--</div>
-          </div>
-        </div>
-
-        <!-- BALTHASAR split into ClaroLTE / TigoLTE fallbacks -->
-        <div class="wise-man balthasar">
-          <div id="wan-node-tigolte" class="node wan-unknown">
-            <div class="wan-label">TIGO+</div>
-            <div class="wan-status">--</div>
-          </div>
-          <div id="wan-node-clarolte" class="node wan-unknown">
-            <div class="wan-label">CLARO+</div>
-            <div class="wan-status">--</div>
-          </div>
-        </div>
-
-        <div class="title">
-          <div class="glados-label">GLaDOs</div>
-        </div>
-      </div>
-    </div>
-    <div class="card reasoning-card summary-hidden">
+    <div class="card reasoning-card">
       <div class="card-tabs">
         <button type="button" class="card-tab active" id="reasoning-tab-btn" data-tab="reasoning">--</button>
         <button type="button" class="card-tab" id="parameters-tab-btn" data-tab="parameters">Parameters</button>
@@ -947,11 +498,11 @@
         <div class="param-grid" id="battery-details"></div>
       </div>
     </div>
-    <div class="card savings-card summary-hidden">
+    <div class="card savings-card">
       <h2>Savings</h2>
       <div class="econ-row pair" id="savings-row"></div>
     </div>
-    <div class="card bill-card summary-hidden">
+    <div class="card bill-card">
       <h2>Grid consumed</h2>
       <div class="econ-row pair" id="bill-row"></div>
     </div>
@@ -959,14 +510,14 @@
 
   <!-- Marks the boundary between the always-live cards above and the
        filter card + its three ranged cards below. -->
-  <hr class="section-divider summary-hidden">
+  <hr class="section-divider">
 
   <!-- One filter, three cards below it - pulled out of the chart card so
        it reads as controlling all three, not just the chart. Each of
        those three stamps the exact resolved window in its own title
        (rangeLabel in render()) so none of them are mistaken for the
        always-live cards above. -->
-  <div class="card filter-card summary-hidden">
+  <div class="card filter-card">
     <div class="time-travel">
       <label for="from-input">From</label>
       <input type="datetime-local" id="from-input">
@@ -979,7 +530,7 @@
     </div>
   </div>
 
-  <div class="card summary-hidden">
+  <div class="card">
     <h2 class="h2-with-action">
       <span>Battery level, solar &amp; load <span class="range-label" id="chart-range-label"></span></span>
       <button type="button" class="view-btn icon-only" id="chart-fullscreen-btn" aria-label="Expand chart to fullscreen">
@@ -1005,8 +556,11 @@
     </div>
   </div>
 
-  <!-- Outage stats - hidden on summary view, but kept in DOM for JS reuse. -->
-  <div class="card summary-hidden">
+  <!-- Outage stats - follows the exact same date range as the filter card
+       above (unlike the Parameters tab up in the reasoning card, which
+       never moves), since this is derived from the same real telemetry
+       window. -->
+  <div class="card">
     <h2 class="h2-with-action">
       <span>Outage Monitor <span class="range-label" id="outage-range-label"></span></span>
       <button type="button" class="view-btn icon-only" id="outage-view-btn" aria-label="View outage events">
@@ -1021,8 +575,10 @@
     <div class="econ-row" id="outage-row"></div>
   </div>
 
-  <!-- Plain real-only bill/savings card - hidden on summary view. -->
-  <div class="card summary-hidden">
+  <!-- Plain real-only bill/savings for this exact same range - no
+       forecasting, unlike the Savings/Bill cards above. Replaces the old
+       "Today" indicator (see renderEconomics): one field, multi use. -->
+  <div class="card">
     <h2 class="h2-with-action">
       <span>Bill &amp; Savings <span class="range-label" id="range-econ-range-label"></span></span>
       <button type="button" class="view-btn icon-only" id="bill-view-btn" aria-label="View daily breakdown">
@@ -1320,7 +876,7 @@ function batteryTierColor(soc, redThreshold, yellowThreshold) {
 }
 
 function buildBatteryIcon(soc, mode, chargeDirection, redThreshold, yellowThreshold) {
-  const segments = 6;
+  const segments = 10;
   const filled = soc == null ? 0 : Math.max(0, Math.min(segments, Math.round((soc / 100) * segments)));
   const idleOnGrid = mode === 'grid' && chargeDirection !== 'charging';
   const baseColor = idleOnGrid ? IDLE_BLUE : batteryTierColor(soc, redThreshold, yellowThreshold);
@@ -1330,10 +886,10 @@ function buildBatteryIcon(soc, mode, chargeDirection, redThreshold, yellowThresh
   // preview). Discharging: the topmost *filled* segment (actually draining).
   const activeIndex = (chargeDirection === 'charging' && filled < segments) ? filled : filled - 1;
 
-  const W = 100, H = 160;
-  const bodyX = 16, bodyY = 18, bodyW = 68, bodyH = 130;
-  const nubW = 26, nubH = 10;
-  const pad = 6, gap = 4;
+  const W = 90, H = 170;
+  const bodyX = 15, bodyY = 22, bodyW = 60, bodyH = 138;
+  const nubW = 24, nubH = 10;
+  const pad = 5, gap = 3;
   const segH = (bodyH - pad * 2 - gap * (segments - 1)) / segments;
 
   let segRects = '';
@@ -1347,9 +903,9 @@ function buildBatteryIcon(soc, mode, chargeDirection, redThreshold, yellowThresh
   }
 
   return `
-    <svg viewBox="0 0 ${W} ${H}" style="height:100%; max-height:100%; width:auto; display:block;">
-      <rect x="${bodyX + (bodyW - nubW) / 2}" y="${bodyY - nubH}" width="${nubW}" height="${nubH}" rx="2" fill="#ff8d00" />
-      <rect x="${bodyX}" y="${bodyY}" width="${bodyW}" height="${bodyH}" rx="6" fill="#000" stroke="#ff8d00" stroke-width="2" />
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%; max-width:100px; height:auto; display:block;">
+      <rect x="${bodyX + (bodyW - nubW) / 2}" y="${bodyY - nubH}" width="${nubW}" height="${nubH}" rx="2" fill="#9aa1ab" />
+      <rect x="${bodyX}" y="${bodyY}" width="${bodyW}" height="${bodyH}" rx="8" fill="none" stroke="#9aa1ab" stroke-width="3" />
       ${segRects}
     </svg>
   `;
@@ -1664,7 +1220,7 @@ function scheduleNextRefresh() {
 
 async function refresh() {
   const refreshButton = document.getElementById('refresh-button');
-  if (refreshButton) refreshButton.classList.add('spinning');
+  refreshButton.classList.add('spinning');
   try {
     const hasFilter = !!(currentFromIso || currentToIso);
     const range = effectiveChartRange();
@@ -1696,13 +1252,11 @@ async function refresh() {
     document.getElementById('error-banner').style.display = 'none';
     render(livePlan, chartPlan, liveHistory, chartHistory, econ);
   } catch (err) {
-    console.error(err);
     const banner = document.getElementById('error-banner');
     banner.textContent = 'Could not reach the service: ' + err.message;
     banner.style.display = 'block';
   } finally {
-    const btn = document.getElementById('refresh-button');
-    if (btn) btn.classList.remove('spinning');
+    refreshButton.classList.remove('spinning');
     scheduleNextRefresh();
   }
 }
@@ -1836,9 +1390,7 @@ function renderLiveBatteryDisplay(soc, realPoint, fallbackPlan) {
     buildBatteryIcon(soc, mode, chargeDirection, redThreshold, yellowThreshold);
 
   const chargeEl = document.getElementById('charge-indicator');
-  const absPower = batteryPowerW != null ? Math.abs(batteryPowerW) : null;
-  const showDirection = chargeDirection && absPower != null && absPower >= 1;
-  chargeEl.innerHTML = showDirection
+  chargeEl.innerHTML = chargeDirection
     ? `<span style="color:${CHARGE_DIRECTION_COLORS[chargeDirection]}">${CHARGE_DIRECTION_LABELS[chargeDirection]}</span>`
     : '';
 
@@ -1849,8 +1401,7 @@ function renderLiveBatteryDisplay(soc, realPoint, fallbackPlan) {
   // charging, negative = discharging - see chargeDirection above), so
   // rounding it directly (no Math.abs) shows discharging as negative.
   const chargeWattsEl = document.getElementById('charge-watts');
-  const showWatts = showDirection && batteryPowerW != null;
-  chargeWattsEl.innerHTML = showWatts
+  chargeWattsEl.innerHTML = (chargeDirection && batteryPowerW != null)
     ? CHARGE_DIRECTION_ICONS[chargeDirection] + `<span>${Math.round(batteryPowerW)} W</span>`
     : '';
 }
@@ -2033,13 +1584,10 @@ document.getElementById('this-month-button').addEventListener('click', () => {
   applyDateRange(from.toISOString(), to.toISOString());
 });
 
-const refreshBtnEl = document.getElementById('refresh-button');
-if (refreshBtnEl) {
-  refreshBtnEl.addEventListener('click', () => {
-    if (refreshTimer) clearTimeout(refreshTimer);
-    refresh();
-  });
-}
+document.getElementById('refresh-button').addEventListener('click', () => {
+  if (refreshTimer) clearTimeout(refreshTimer);
+  refresh();
+});
 
 // Reasoning card's tab switcher - plain show/hide, no data implications
 // either way (Parameters is always live/current, same as Reasoning
@@ -2172,165 +1720,6 @@ async function refreshLive() {
 
 refresh();
 refreshLive();
-
-// --- MikroTik WAN status polling ---
-
-// Poll fast enough to stay ahead of the 2s router scheduler and keep
-// visible WAN state latency under ~2 seconds.
-const WAN_POLL_MS = 1000;
-
-function setWanNodeState(key, state, failureLevel) {
-  const node = document.getElementById('wan-node-' + key);
-  if (!node) return;
-  const normalized = (state || 'unknown').toLowerCase();
-  node.classList.remove('wan-up', 'wan-down', 'wan-unknown', 'wan-fail-0', 'wan-fail-1', 'wan-fail-2', 'wan-fail-3');
-  if (normalized === 'up') {
-    node.classList.add('wan-up');
-  } else if (normalized === 'down') {
-    node.classList.add('wan-down');
-  } else {
-    node.classList.add('wan-unknown');
-  }
-   // failureLevel is 0-3 (optional). Level 0 keeps the down color but no
-   // animated overlay; 1-3 ramp up the hack pulse intensity.
-  const level = typeof failureLevel === 'number' && failureLevel >= 0 && failureLevel <= 3
-    ? failureLevel
-    : 0;
-  node.classList.add('wan-fail-' + level);
-}
-
-async function refreshWanStatus() {
-  try {
-    const res = await fetch('/mikrotik_wan/latest');
-    if (!res.ok) {
-      setWanNodeState('tigo', 'unknown', 0);
-      setWanNodeState('claro', 'unknown', 0);
-      setWanNodeState('clarolte', 'unknown', 0);
-      setWanNodeState('tigolte', 'unknown', 0);
-      return;
-    }
-    const data = await res.json();
-    const payload = data.payload || {};
-    const levels = data.failure_level || {};
-    setWanNodeState('tigo', payload.tigo, levels.tigo);
-    setWanNodeState('claro', payload.claro, levels.claro);
-    setWanNodeState('clarolte', payload.clarolte, levels.clarolte);
-    setWanNodeState('tigolte', payload.tigolte, levels.tigolte);
-  } catch (err) {
-    setWanNodeState('tigo', 'unknown', 0);
-    setWanNodeState('claro', 'unknown', 0);
-    setWanNodeState('clarolte', 'unknown', 0);
-    setWanNodeState('tigolte', 'unknown', 0);
-  }
-}
-
-refreshWanStatus();
-setInterval(refreshWanStatus, WAN_POLL_MS);
-
-// --- GLaDOS resource usage (CPU / MEM) ---
-
-const GLADOS_USAGE_POLL_MS = 5000;
-
-async function refreshGladosUsage() {
-  try {
-    const res = await fetch('/mikrotik_resource/latest');
-    if (!res.ok) return;
-    const data = await res.json();
-    const payload = data.payload || {};
-
-    // CPU percent: prefer precomputed, fall back to raw "cpu".
-    let cpuPct = null;
-    if (typeof payload.cpu_pct === 'number') {
-      cpuPct = payload.cpu_pct;
-    } else if (payload.cpu != null) {
-      const parsed = parseFloat(payload.cpu);
-      if (!isNaN(parsed)) cpuPct = parsed;
-    }
-
-    // MEM percent: prefer precomputed mem_pct; if missing, derive from free/total.
-    let memPct = null;
-    if (typeof payload.mem_pct === 'number') {
-      memPct = payload.mem_pct;
-    } else if (payload.free_mem != null && payload.total_mem != null) {
-      const free = parseFloat(payload.free_mem);
-      const total = parseFloat(payload.total_mem);
-      if (!isNaN(free) && !isNaN(total) && total > 0) {
-        memPct = (1 - free / total) * 100;
-      }
-    }
-
-    const resCpuText = document.getElementById('res-cpu-text');
-    const resRamText = document.getElementById('res-ram-text');
-    const resCpuBar = document.getElementById('res-cpu-bar');
-    const resRamBar = document.getElementById('res-ram-bar');
-
-    // Left-header CPU text + bar
-    const safeCpu = cpuPct != null && !isNaN(cpuPct)
-      ? Math.max(0, Math.min(100, cpuPct))
-      : 0;
-    if (resCpuText) {
-      resCpuText.textContent = Math.round(safeCpu) + '%';
-    }
-    if (resCpuBar) {
-      resCpuBar.style.width = safeCpu + '%';
-      resCpuBar.classList.toggle('high', safeCpu > 70);
-    }
-
-    // Left-header RAM text + bar (always shown, defaults to 0)
-    const safeMemHeader = memPct != null && !isNaN(memPct)
-      ? Math.max(0, Math.min(100, memPct))
-      : 0;
-    if (resRamText) {
-      resRamText.textContent = Math.round(safeMemHeader) + '%';
-    }
-    if (resRamBar) {
-      resRamBar.style.width = safeMemHeader + '%';
-      resRamBar.classList.toggle('high', safeMemHeader > 70);
-    }
-  } catch (err) {
-    // Silent - GLaDOS usage is a nicety, not critical path.
-  }
-}
-
-refreshGladosUsage();
-setInterval(refreshGladosUsage, GLADOS_USAGE_POLL_MS);
-
-// Max CPU/RAM seen today for the resource-status block (slow-changing analytics)
-
-const RESOURCE_MAX_POLL_MS = 600000; // 10 minutes
-
-async function refreshResourceMaxUsage() {
-  try {
-    const res = await fetch('/mikrotik_resource/max_today');
-    if (!res.ok) return;
-    const data = await res.json();
-    const payload = data.payload || {};
-    const maxCpu = typeof payload.max_cpu_pct === 'number' ? payload.max_cpu_pct : null;
-    const maxMem = typeof payload.max_mem_pct === 'number' ? payload.max_mem_pct : null;
-
-    const cpuMaxEl = document.getElementById('res-cpu-max-text');
-    const ramMaxEl = document.getElementById('res-ram-max-text');
-    const gladosLabel = document.querySelector('.wan-magi .title .glados-label');
-    if (cpuMaxEl) {
-      cpuMaxEl.textContent = maxCpu != null && !isNaN(maxCpu) ? Math.round(maxCpu) + '%' : '--%';
-    }
-    if (ramMaxEl) {
-      ramMaxEl.textContent = maxMem != null && !isNaN(maxMem) ? Math.round(maxMem) + '%' : '--%';
-    }
-
-    if (gladosLabel) {
-      const hot = (maxCpu != null && !isNaN(maxCpu) && maxCpu >= 90) ||
-                  (maxMem != null && !isNaN(maxMem) && maxMem >= 90);
-      gladosLabel.classList.toggle('glados-hot', hot);
-    }
-  } catch (err) {
-    // Non-critical; leave previous max values in place.
-  }
-}
-
-refreshResourceMaxUsage();
-setInterval(refreshResourceMaxUsage, RESOURCE_MAX_POLL_MS);
-
 </script>
 </body>
 </html>

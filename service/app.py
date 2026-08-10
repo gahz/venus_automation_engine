@@ -338,6 +338,81 @@ def get_mikrotik_wan_latest():
     return jsonify(latest)
 
 
+@app.route("/wan_heartbeat", methods=["GET"])
+def get_wan_heartbeat():
+    """Lightweight WAN "heartbeat" health indicator for the dashboard.
+
+    Reads the last hour of mikrotik_wan-YYYY-MM-DD.jsonl records and
+    derives, for each WAN (tigo/claro/clarolte/tigolte), a simple 0-1
+    health score:
+
+      health = 1 - (down_samples / total_samples)
+
+    where "down_samples" counts snapshots whose normalized state is
+    "down" and "total_samples" counts all snapshots that reported any
+    known state for that WAN. Missing data yields ``null``.
+
+    The response also includes a fixed [now-6h, now+6h] window which the
+    frontend uses as the visual viewport for the tiny heartbeat lines.
+    """
+    now = datetime.now(timezone.utc)
+    one_hour_ago = now - timedelta(hours=1)
+
+    keys = ("tigo", "claro", "clarolte", "tigolte")
+    totals = {k: 0 for k in keys}
+    downs = {k: 0 for k in keys}
+
+    for record in storage.read_daily_jsonl(constants.MIKROTIK_WAN_PREFIX, now) or []:
+        ts_str = record.get("received_at")
+        if not isinstance(ts_str, str):
+            continue
+        try:
+            ts = datetime.fromisoformat(ts_str)
+        except ValueError:
+            continue
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        if ts < one_hour_ago:
+            continue
+
+        payload = record.get("payload") or {}
+        if not isinstance(payload, dict):
+            continue
+
+        for key in keys:
+            raw = payload.get(key)
+            if raw is None:
+                continue
+            state = str(raw).strip().lower()
+            if not state:
+                continue
+            totals[key] += 1
+            if state == "down":
+                downs[key] += 1
+
+    payload = {}
+    for key in keys:
+        total = totals[key]
+        if total <= 0:
+            health = None
+        else:
+            health = 1.0 - (downs[key] / float(total))
+            # Clamp to [0, 1] for any numerical edge case.
+            health = max(0.0, min(1.0, health))
+        payload[key] = {"health": round(health, 3) if health is not None else None}
+
+    return jsonify(
+        {
+            "now": now.isoformat(),
+            "window": {
+                "from": (now - timedelta(hours=6)).isoformat(),
+                "to": (now + timedelta(hours=6)).isoformat(),
+            },
+            "payload": payload,
+        }
+    )
+
+
 @app.route("/mikrotik_resource", methods=["GET", "POST"])
 def receive_mikrotik_resource():
     """Ingests MikroTik router resource snapshots.
@@ -527,6 +602,100 @@ def get_mikrotik_snapshot_latest():
     if latest is None or latest.get("payload") in (None, {}):
         return jsonify({"error": "no network snapshot yet"}), 503
     return jsonify(latest)
+
+
+@app.route("/mikrotik_balance", methods=["GET"])
+def get_mikrotik_balance():
+    """Approximate WAN traffic balance over the last 24 hours.
+
+    Uses mikrotik_snapshot-YYYY-MM-DD.jsonl records (router-network-
+    snapshot) and a fixed interface mapping to aggregate RX+TX bytes per
+    WAN over a rolling 24-hour window ending at ``now``, then expresses
+    each WAN's share as a simple percentage of the total across all four:
+
+        tigo_pct, claro_pct, clarolte_pct, tigolte_pct
+
+    This is intentionally approximate - it's meant for the tiny BALANCE
+    indicator bars in the WAN MAGI UI, not billing-grade accounting.
+    """
+    now = datetime.now(timezone.utc)
+    window_start = now - timedelta(hours=24)
+
+    # Hard-coded mapping from physical interfaces to logical WANs. Adjust
+    # these if your router-network-snapshot wiring changes.
+    iface_to_wan = {
+        "e1": "tigo",
+        "e2": "claro",
+        "e3": "tigolte",
+        "e4": "clarolte",
+    }
+
+    totals = {"tigo": 0.0, "claro": 0.0, "clarolte": 0.0, "tigolte": 0.0}
+
+    # Rolling 24-hour window: at most two daily files (yesterday + today).
+    day = window_start.date()
+    end_day = now.date()
+    while day <= end_day:
+        for record in storage.read_daily_jsonl(constants.MIKROTIK_SNAPSHOT_PREFIX, day) or []:
+            ts_str = record.get("received_at")
+            if not isinstance(ts_str, str):
+                continue
+            try:
+                ts = datetime.fromisoformat(ts_str)
+            except ValueError:
+                continue
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            if ts < window_start or ts > now:
+                continue
+
+            payload = record.get("payload") or {}
+            if not isinstance(payload, dict):
+                continue
+
+            # For each ether, sum RX+TX bytes where present.
+            for idx in (1, 2, 3, 4):
+                wan_key = iface_to_wan.get(f"e{idx}")
+                if not wan_key:
+                    continue
+                rx_raw = payload.get(f"e{idx}_rx")
+                tx_raw = payload.get(f"e{idx}_tx")
+                try:
+                    rx = float(rx_raw) if rx_raw is not None else 0.0
+                except (TypeError, ValueError):
+                    rx = 0.0
+                try:
+                    tx = float(tx_raw) if tx_raw is not None else 0.0
+                except (TypeError, ValueError):
+                    tx = 0.0
+                totals[wan_key] += max(rx, 0.0) + max(tx, 0.0)
+        day += timedelta(days=1)
+
+    grand_total = sum(totals.values())
+    if grand_total <= 0:
+        # No usable traffic in this window yet.
+        return jsonify({
+            "window": {
+                "from": window_start.isoformat(),
+                "to": now.isoformat(),
+            },
+            "payload": {k: {"pct": None} for k in totals.keys()},
+        })
+
+    payload = {}
+    for key, value in totals.items():
+        pct = (value / grand_total) * 100.0 if grand_total > 0 else None
+        payload[key] = {"pct": round(pct, 1) if pct is not None else None}
+
+    return jsonify(
+        {
+            "window": {
+                "from": window_start.isoformat(),
+                "to": now.isoformat(),
+            },
+            "payload": payload,
+        }
+    )
 
 
 def _parse_iso_param(value):
