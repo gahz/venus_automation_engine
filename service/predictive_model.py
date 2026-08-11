@@ -721,6 +721,81 @@ def compute_outage_stats(records, window_start, window_end):
     }
 
 
+# The four links wan-monitor-pipeline reports per mikrotik_wan record - see
+# mikrotik/prod/3000_monitoring_pipeline.md.
+WAN_LINK_KEYS = ("tigo", "claro", "clarolte", "tigolte")
+
+
+def _detect_wan_link_outage_events(records, key, window_start, window_end):
+    """Same shape as _detect_outage_events, for one WAN link's up/down
+    history instead of AC input voltage/frequency.
+
+    "unknown" readings (no data yet, or an ingest gap) are skipped
+    entirely rather than treated as either state - same rule
+    _detect_outage_events uses for a missing voltage/frequency reading: a
+    gap is invisible to this pass, it neither starts nor ends an outage in
+    progress. No minimum-duration noise filter here (unlike the AC-outage
+    version) - the router only pushes every ~2s to begin with, so there's
+    no sub-sample noise to filter out yet; add one later if flapping links
+    turn out to need it.
+    """
+    readings = []
+    for rec in records:
+        received_at = rec.get("received_at", "")
+        if len(received_at) < 16:
+            continue
+        try:
+            dt = datetime.fromisoformat(received_at)
+        except ValueError:
+            continue
+        if dt < window_start or dt > window_end:
+            continue
+        payload = rec.get("payload", {})
+        state = payload.get(key)
+        if state not in ("up", "down"):
+            continue
+        readings.append((dt, state == "down"))
+    readings.sort(key=lambda r: r[0])
+
+    events = []
+    current_start = None
+    for dt, is_down in readings:
+        if is_down:
+            if current_start is None:
+                current_start = dt
+        elif current_start is not None:
+            events.append((current_start, dt))
+            current_start = None
+    if current_start is not None:
+        events.append((current_start, readings[-1][0]))
+
+    return events
+
+
+def compute_wan_outage_stats(records, window_start, window_end):
+    """Per-WAN-link version of compute_outage_stats: for each of
+    WAN_LINK_KEYS, {"count", "max_duration_seconds",
+    "total_duration_seconds", "events"} for [window_start, window_end),
+    derived from mikrotik_wan-YYYY-MM-DD.jsonl's up/down payload rather
+    than AC input telemetry. Data only for now - see
+    _detect_wan_link_outage_events for the detection rules.
+    """
+    result = {}
+    for key in WAN_LINK_KEYS:
+        events = _detect_wan_link_outage_events(records, key, window_start, window_end)
+        durations = [(end - start).total_seconds() for start, end in events]
+        result[key] = {
+            "count": len(durations),
+            "max_duration_seconds": max(durations) if durations else 0.0,
+            "total_duration_seconds": sum(durations),
+            "events": [
+                {"start": start.isoformat(), "end": end.isoformat(), "duration_seconds": d}
+                for (start, end), d in zip(events, durations)
+            ],
+        }
+    return result
+
+
 def compute_forecast_grid_and_saved_kwh(hourly_projection, buffer_soc, start=None, end=None):
     """
     Forecast (decide()'s hourly_projection) -> (grid_kwh, saved_kwh),

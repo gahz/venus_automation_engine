@@ -95,6 +95,21 @@ PLAN_REFRESH_SECONDS = 10 * 60
 # shortly after.
 PLAN_NO_TELEMETRY_RETRY_SECONDS = 30
 
+# In-memory "latest snapshot" cache for the two high-frequency MikroTik
+# ingest endpoints - WAN status pushed every ~2s, resource usage every ~5s
+# (see mikrotik/prod/3000_monitoring_pipeline.md and 4000_router_snapshots.md).
+# Each POST used to read the whole latest_*.json back, patch it, and
+# rewrite it via a tempfile+rename, and every dashboard GET re-read that
+# same file from disk - real, steady disk I/O for state that only ever
+# needs to survive until the next push a few seconds later. Kept in memory
+# instead; the durable daily JSONL log (read by max_today etc.) is
+# unaffected. Lost on process restart, repopulated by the next router push.
+_wan_state_lock = threading.Lock()
+_wan_state = {"received_at": None, "payload": None, "history": []}
+
+_resource_state_lock = threading.Lock()
+_resource_state = {"received_at": None, "payload": None}
+
 
 @app.after_request
 def _no_cache_api_responses(response):
@@ -117,6 +132,7 @@ def _no_cache_api_responses(response):
         "/latest",
         "/daily_totals",
         "/mikrotik_wan/latest",
+        "/mikrotik_wan/outages",
         "/mikrotik_resource/latest",
         "/mikrotik_snapshot/latest",
     ):
@@ -141,6 +157,28 @@ def dashboard():
     not whatever the browser cached from an earlier version.
     """
     response = app.make_response(app.send_static_file("index.html"))
+    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return response
+
+
+# Removed after testing
+# @app.route("/dashboard_v2")
+# def dashboard_v2():
+#     """Plain-HTML, portable dashboard (static/dashboard_v2.html).
+
+#     Uses the same JSON endpoints as the main dashboard but a much simpler
+#     layout intended to behave well on tablets, small laptops, and even
+#     text-based browsers.
+#     """
+#     response = app.make_response(app.send_static_file("dashboard_v2.html"))
+#     response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+#     return response
+
+
+@app.route("/energy")
+def energy_dashboard():
+    """Legacy energy dashboard view (static/energy.html)."""
+    response = app.make_response(app.send_static_file("energy.html"))
     response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     return response
 
@@ -263,31 +301,16 @@ def receive_mikrotik_wan():
     record = {"received_at": now.isoformat(), "payload": normalized}
     storage.append_daily_jsonl(constants.MIKROTIK_WAN_PREFIX, now, record)
 
-    # Maintain a short in-memory history (last 4 snapshots) inside the
-    # latest_mikrotik_wan.json file so /mikrotik_wan/latest can cheaply
-    # compute failure levels without re-reading an entire day's JSONL.
-    prev = storage.read_json(constants.LATEST_MIKROTIK_WAN_FILE, default=None)
-    history = []
-    if isinstance(prev, dict):
-        prev_history = prev.get("history")
-        if isinstance(prev_history, list):
-            history.extend([h for h in prev_history if isinstance(h, dict)])
-        else:
-            prev_payload = prev.get("payload")
-            prev_received_at = prev.get("received_at")
-            if isinstance(prev_payload, dict) and isinstance(prev_received_at, str):
-                history.append({"received_at": prev_received_at, "payload": prev_payload})
+    # Short in-memory history (last 4 snapshots) so /mikrotik_wan/latest can
+    # cheaply compute failure levels - see _wan_state comment above.
+    with _wan_state_lock:
+        history = _wan_state["history"] + [record]
+        if len(history) > 4:
+            history = history[-4:]
+        _wan_state["received_at"] = record["received_at"]
+        _wan_state["payload"] = normalized
+        _wan_state["history"] = history
 
-    history.append(record)
-    if len(history) > 4:
-        history = history[-4:]
-
-    latest_with_history = {
-        "received_at": record["received_at"],
-        "payload": normalized,
-        "history": history,
-    }
-    storage.write_json(constants.LATEST_MIKROTIK_WAN_FILE, latest_with_history)
     return jsonify({"status": "ok"})
 
 
@@ -304,17 +327,12 @@ def get_mikrotik_wan_latest():
     * 1-3 - increasing confidence the WAN is truly down (more recent
       snapshots in a row reporting ``down``).
     """
-    latest = storage.read_json(constants.LATEST_MIKROTIK_WAN_FILE)
-    if latest is None or latest.get("payload") in (None, {}):
-        return jsonify({"error": "no WAN status yet"}), 503
+    with _wan_state_lock:
+        latest = dict(_wan_state)
+        history = list(_wan_state["history"])
 
-    history = latest.get("history")
-    # Fall back to just the latest snapshot if no explicit history was
-    # recorded yet (older deployments).
-    if not isinstance(history, list):
-        payload = latest.get("payload") or {}
-        received_at = latest.get("received_at") or ""
-        history = [{"received_at": received_at, "payload": payload}]
+    if latest.get("payload") in (None, {}):
+        return jsonify({"error": "no WAN status yet"}), 503
 
     keys = ("tigo", "claro", "clarolte", "tigolte")
     failure_level = {}
@@ -442,7 +460,9 @@ def receive_mikrotik_resource():
 
     record = {"received_at": now.isoformat(), "payload": payload}
     storage.append_daily_jsonl(constants.MIKROTIK_RESOURCE_PREFIX, now, record)
-    storage.write_json(constants.LATEST_MIKROTIK_RESOURCE_FILE, record)
+    with _resource_state_lock:
+        _resource_state["received_at"] = record["received_at"]
+        _resource_state["payload"] = payload
     return jsonify({"status": "ok"})
 
 
@@ -452,11 +472,13 @@ def get_mikrotik_resource_latest():
 
     Returns 503 until at least one resource snapshot has been ingested.
     """
-    latest = storage.read_json(constants.LATEST_MIKROTIK_RESOURCE_FILE)
-    if latest is None or latest.get("payload") in (None, {}):
+    with _resource_state_lock:
+        latest = dict(_resource_state)
+
+    if latest.get("payload") in (None, {}):
         return jsonify({"error": "no router resource snapshot yet"}), 503
 
-    payload = latest.get("payload") or {}
+    payload = dict(latest.get("payload") or {})
     cpu_raw = payload.get("cpu")
     try:
         cpu_pct = float(cpu_raw)
@@ -696,6 +718,38 @@ def get_mikrotik_balance():
             "payload": payload,
         }
     )
+
+
+@app.route("/mikrotik_wan/outages", methods=["GET"])
+def get_mikrotik_wan_outages():
+    """Per-WAN-link outage timeseries - data only, no dashboard UI yet.
+
+    Same idea as /history's outage_stats (see compute_outage_stats), just
+    derived from mikrotik_wan-YYYY-MM-DD.jsonl's up/down payload per link
+    instead of AC input telemetry - see compute_wan_outage_stats.
+
+    Defaults to the last 7 days if `from`/`to` aren't given (WAN link
+    outages are expected to be far rarer than battery/grid transitions, so
+    a short default window like /history's would usually come back empty).
+    """
+    now = datetime.now(timezone.utc)
+    from_param = request.args.get("from")
+    from_dt = _parse_iso_param(from_param) or (now - timedelta(days=7))
+    to_dt = _clamp_range_to_max_days(from_dt, _parse_iso_param(request.args.get("to")) or now)
+
+    records = []
+    day = from_dt.date()
+    end_day = to_dt.date()
+    while day <= end_day:
+        if storage.daily_log_exists(constants.MIKROTIK_WAN_PREFIX, day):
+            records.extend(storage.read_daily_jsonl(constants.MIKROTIK_WAN_PREFIX, day))
+        day += timedelta(days=1)
+
+    outages = predictive_model.compute_wan_outage_stats(records, from_dt, to_dt)
+    return jsonify({
+        "window": {"from": from_dt.isoformat(), "to": to_dt.isoformat()},
+        "outages": outages,
+    })
 
 
 def _parse_iso_param(value):
